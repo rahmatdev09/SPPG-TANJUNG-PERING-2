@@ -101,7 +101,7 @@
             id="nav-menu"
             class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
             ><i class="fa-solid fa-utensils w-5 text-center"></i
-            ><span>Menu &amp; AKG</span></a
+            ><span>Menu &amp; PO</span></a
           >
           <a
             href="./supplier.html"
@@ -287,7 +287,7 @@
             <div class="flex flex-col gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 class="font-bold text-slate-800">Riwayat PM Harian</h3>
-                <p class="mt-1 text-xs text-slate-500">Rekap jumlah penerima, pagu, dan insentif mitra per tanggal.</p>
+                <p class="mt-1 text-xs text-slate-500">Sampel per hari ikut dihitung dalam porsi besar dan insentif mitra.</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <label for="pmHistoryDate" class="text-xs font-semibold text-slate-600">Tanggal rekap</label>
@@ -296,14 +296,14 @@
               </div>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full min-w-[760px] text-left text-xs">
+              <table class="w-full min-w-[820px] text-left text-xs">
                 <thead class="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500">
-                  <tr><th class="px-5 py-3">Tanggal</th><th class="px-5 py-3 text-right">PM aktif</th><th class="px-5 py-3 text-right">Penerima</th><th class="px-5 py-3 text-right">Porsi besar</th><th class="px-5 py-3 text-right">Porsi kecil</th><th class="px-5 py-3 text-right">Pagu</th><th class="px-5 py-3 text-right">Insentif mitra</th></tr>
+                <tr><th class="px-5 py-3">Tanggal</th><th class="px-5 py-3 text-right">PM aktif</th><th class="px-5 py-3 text-right">Penerima</th><th class="px-5 py-3 text-right">Sampel</th><th class="px-5 py-3 text-right">Porsi besar</th><th class="px-5 py-3 text-right">Porsi kecil</th><th class="px-5 py-3 text-right">Pagu</th><th class="px-5 py-3 text-right">Insentif mitra</th><th class="px-5 py-3 text-right">Aksi</th></tr>
                 </thead>
-                <tbody id="pmHistoryRows"><tr><td colspan="7" class="px-5 py-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat riwayat PM...</td></tr></tbody>
+            <tbody id="pmHistoryRows"><tr><td colspan="9" class="px-5 py-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat riwayat PM...</td></tr></tbody>
               </table>
             </div>
-            <p class="border-t border-slate-100 px-5 py-3 text-[10px] text-slate-400">Rekap harian diperbarui otomatis saat data PM disimpan. Anda juga dapat menyimpan rekap roster saat ini untuk tanggal yang dipilih.</p>
+            <p class="border-t border-slate-100 px-5 py-3 text-[10px] text-slate-400">Rekap harian diperbarui otomatis saat data PM disimpan. Sampel: 2 porsi per sekolah dan 1 porsi per Posyandu/B3; sudah masuk porsi besar serta insentif.</p>
           </section>
 
           <div
@@ -316,10 +316,10 @@
 
     <div
       id="modalPM"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm hidden animate-fadeIn"
+      class="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-slate-900/60 px-3 py-4 sm:py-6 backdrop-blur-sm hidden animate-fadeIn"
     >
       <div
-        class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 relative mx-4"
+        class="bg-white rounded-2xl max-w-lg w-full max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain p-5 sm:p-6 shadow-2xl border border-slate-200 relative mx-auto my-auto"
       >
         <div
           class="flex items-center justify-between border-b border-slate-100 pb-4 mb-4"
@@ -412,7 +412,7 @@
               class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-100 text-slate-700 font-bold cursor-not-allowed"
             />
             <p class="mt-1 text-[10px] text-slate-500">
-              Dihitung dari jumlah siswa, guru/tendik, balita, bumil, dan busui.
+              Total porsi besar sudah termasuk sampel: 2 porsi per sekolah dan 1 porsi per Posyandu/B3.
             </p>
           </div>
           <div class="grid grid-cols-2 gap-3">
@@ -427,6 +427,11 @@
                 class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl outline-none"
               />
             </div>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div><label for="inputDriverPM" class="block font-semibold text-slate-700 mb-1">Nama Driver</label><input id="inputDriverPM" type="text" maxlength="120" placeholder="Nama driver pengantar" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl outline-none" /></div>
+            <div><label for="inputDriverPhonePM" class="block font-semibold text-slate-700 mb-1">Nomor Telepon Driver</label><input id="inputDriverPhonePM" type="tel" maxlength="30" placeholder="Nomor driver" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl outline-none" /></div>
+            <div><label for="inputPlatPM" class="block font-semibold text-slate-700 mb-1">Plat Nomor Kendaraan</label><input id="inputPlatPM" type="text" maxlength="24" placeholder="Contoh: B 1234 ABC" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl outline-none uppercase" /></div>
           </div>
           <div
             class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
@@ -527,10 +532,78 @@
       </div>
     </div>
 
+    <div
+      id="pmRekapDeleteModal"
+      class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/60 px-4 backdrop-blur-sm animate-fadeIn"
+    >
+      <div
+        class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pmRekapDeleteTitle"
+      >
+        <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-rose-100 text-2xl text-rose-600 ring-8 ring-rose-50">
+          <i class="fa-solid fa-trash-can"></i>
+        </div>
+        <h3 id="pmRekapDeleteTitle" class="text-lg font-bold text-slate-800">
+          Hapus Rekap PM?
+        </h3>
+        <p id="pmRekapDeleteText" class="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">
+          Rekap PM yang dipilih akan dihapus permanen.
+        </p>
+        <div class="mt-6 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onclick="closePMRekapDeleteModal()"
+            class="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+          >
+            Batal
+          </button>
+          <button
+            id="pmRekapDeleteButton"
+            type="button"
+            onclick="executePMRekapDelete()"
+            class="rounded-xl bg-rose-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-rose-600/20 transition hover:bg-rose-700"
+          >
+            <i class="fa-solid fa-trash-can mr-1"></i>Ya, Hapus
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="pmRekapDeleteSuccessModal"
+      class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-900/60 px-4 backdrop-blur-sm animate-fadeIn"
+    >
+      <div
+        class="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pmRekapDeleteSuccessTitle"
+      >
+        <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-600 ring-8 ring-emerald-50">
+          <i class="fa-solid fa-check"></i>
+        </div>
+        <h3 id="pmRekapDeleteSuccessTitle" class="text-lg font-bold text-slate-800">
+          Rekap Berhasil Dihapus
+        </h3>
+        <p id="pmRekapDeleteSuccessText" class="mt-2 text-sm leading-6 text-slate-500">
+          Rekap PM telah dihapus dari riwayat.
+        </p>
+        <button
+          type="button"
+          onclick="closePMRekapDeleteSuccessModal()"
+          class="mt-6 w-full rounded-xl bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-sky-600/20 transition hover:bg-sky-700"
+        >
+          Selesai
+        </button>
+      </div>
+    </div>
+
     <script
       src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       crossorigin=""
     ></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=99"></script>
   </body>
 </html>

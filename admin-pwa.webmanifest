@@ -1,8 +1,8 @@
 {
   "id": "./admin-penerimaan.html",
-  "name": "MBG Admin Logistik",
-  "short_name": "MBG Logistik",
-  "description": "Dashboard logistik untuk penerimaan barang, stok, dan profil admin MBG.",
+  "name": "MBG Admin",
+  "short_name": "MBG Admin",
+  "description": "Dashboard admin untuk penerimaan barang, stok, dan profil MBG.",
   "start_url": "./admin-penerimaan.html",
   "scope": "./",
   "display": "standalone",

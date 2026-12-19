@@ -1,4 +1,4 @@
-const CACHE_NAME = "mbg-pwa-v55-sppg-smart";
+const CACHE_NAME = "mbg-pwa-v123-simple-waste-cards";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -14,11 +14,22 @@ const APP_SHELL = [
   "./pm.html",
   "./dokumen.html",
   "./surat.html",
+  "./referensi-menu.html",
   "./styles.css",
   "./app.js",
+  "./app.js?v=121",
+  "./assets/js/referensi-menu.js?v=2",
   "./manifest.webmanifest",
   "./assets/icon-192.svg",
   "./assets/icon-512.svg",
+  "./assets/surat/BERITA ACARA MBG.docx",
+  "./assets/surat/BERITA ACARA MBG.pdf",
+  "./assets/surat/bast-emblem.png",
+  "./assets/surat/bast-emblem-square.png",
+  "./assets/surat/bast-pdf-preview.js",
+  "./assets/fonts/Carlito-Regular.ttf",
+  "./assets/fonts/Carlito-Bold.ttf",
+  "./assets/fonts/OFL.txt",
   "./landing-page/index.html",
   "./landing-page/console.html",
   "./landing-page/admin.html",

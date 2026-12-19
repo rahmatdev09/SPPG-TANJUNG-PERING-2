@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+
+    function accountPath() {
+      return /databases/$(database)/documents/app_users/$(request.auth.token.email);
+    }
+
+    function demoPackageEnabled() {
+      let settingsPath = /databases/$(database)/documents/public_settings/demo_package;
+      return !exists(settingsPath) || get(settingsPath).data.demoVisible == true;
+    }
+
+    function isDesignatedSuperAdmin() {
+      return signedIn() && request.auth.token.email == 'rahmatdev09@gmail.com';
+    }
+
+    function hasActiveAccount() {
+      return isDesignatedSuperAdmin()
+        || (signedIn()
+          && exists(accountPath())
+          && get(accountPath()).data.active == true
+          && get(accountPath()).data.role in ['super_admin', 'admin_logistik']);
+    }
+
+    function isSuperAdmin() {
+      return isDesignatedSuperAdmin()
+        || (hasActiveAccount() && get(accountPath()).data.role == 'super_admin');
+    }
+
+    function isLogisticsAdmin() {
+      return hasActiveAccount() && get(accountPath()).data.role == 'admin_logistik';
+    }
+
+    function hasPremiumAppAccess() {
+      return isDesignatedSuperAdmin()
+        || (hasActiveAccount()
+          && (get(accountPath()).data.role == 'super_admin'
+            || (get(accountPath()).data.plan == 'premium'
+              && (!get(accountPath()).data.keys().hasAny(['premiumExpiresAtTimestamp'])
+                || get(accountPath()).data.premiumExpiresAtTimestamp > request.time))));
+    }
+
+    match /app_users/{email} {
+      allow get: if signedIn() && (email == request.auth.token.email || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create, delete: if isSuperAdmin() && email != request.auth.token.email;
+      allow update: if isSuperAdmin() && email != request.auth.token.email;
+    }
+
+    match /mbg_items/{itemId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /operational_items/{itemId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /master_items/{itemId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /inventory_items/{itemId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /app_metadata/{metadataId} {
+      allow get: if hasPremiumAppAccess();
+      allow create, update: if hasPremiumAppAccess();
+    }
+
+    match /app_settings/{settingId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /suppliers/{supplierId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /menus/{menuId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /limbah/{limbahId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /payment_letters/{letterId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /barang_arrival_photos/{photoId} {
+      allow read, write: if hasPremiumAppAccess();
+    }
+
+    match /pms/{pmId} {
+      allow read: if hasPremiumAppAccess();
+      allow write: if isSuperAdmin();
+    }
+
+    match /pm_daily_history/{recordId} {
+      allow read: if hasPremiumAppAccess();
+      allow create, update: if isSuperAdmin()
+        && request.resource.data.date == recordId
+        && request.resource.data.pmCount is number
+        && request.resource.data.totalPenerima is number
+        && request.resource.data.porsiBesar is number
+        && request.resource.data.porsiKecil is number
+        && request.resource.data.totalPagu is number
+        && request.resource.data.totalInsentifMitra is number
+        && request.resource.data.pmDetails is list;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /payment_orders/{orderId} {
+      allow get, list: if isSuperAdmin() || (signedIn() && resource.data.email == request.auth.token.email);
+      allow create: if signedIn()
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.amount == (request.resource.data.billingPeriod == 'demo_10m' ? 1000 : request.resource.data.billingPeriod == 'yearly' ? 1100000 : 150000) + request.resource.data.uniqueCode
+        && request.resource.data.uniqueCode is int
+        && request.resource.data.uniqueCode >= 1
+        && request.resource.data.uniqueCode <= 300
+        && request.resource.data.billingPeriod in ['monthly', 'yearly', 'demo_10m']
+        && (request.resource.data.billingPeriod != 'demo_10m' || demoPackageEnabled())
+        && request.resource.data.plan == 'premium'
+        && request.resource.data.paymentMethod == 'manual_qris'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.expiresAt > request.resource.data.createdAt
+        && request.resource.data.expiresAt <= request.resource.data.createdAt + duration.value(24, 'h')
+        && request.resource.data.keys().hasOnly([
+          'email', 'displayName', 'amount', 'billingPeriod', 'uniqueCode', 'plan',
+          'paymentMethod', 'status', 'createdAt', 'expiresAt', 'updatedAt'
+        ]);
+      allow update: if (isSuperAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'paidAt', 'gatewayReference'])
+          && request.resource.data.status in ['pending', 'paid', 'failed', 'expired', 'cancelled', 'successful', 'succeeded'])
+        || (signedIn()
+          && resource.data.email == request.auth.token.email
+          && resource.data.status == 'pending'
+          && resource.data.expiresAt > request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.updatedAt is timestamp);
+      allow delete: if isSuperAdmin();
+    }
+
+    match /public_settings/{settingsId} {
+      allow get: if signedIn() && settingsId == 'demo_package';
+      allow list: if false;
+      allow create, update: if isSuperAdmin()
+        && settingsId == 'demo_package'
+        && request.resource.data.keys().hasOnly(['demoVisible', 'updatedAt', 'updatedBy'])
+        && request.resource.data.demoVisible is bool
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.token.email;
+      allow delete: if false;
+    }
+
+    // Customers submit QRIS payment evidence; only Super Admin can review it.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

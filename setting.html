@@ -6,6 +6,7 @@
     <title>Setting MBG</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="theme-color" content="#0284c7" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <link rel="icon" href="./assets/icon-192.svg" type="image/svg+xml" />
     <script src="https://cdn.tailwindcss.com"></script>
     <link
@@ -59,7 +60,7 @@
             id="nav-menu"
             class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
             ><i class="fa-solid fa-utensils w-5 text-center"></i
-            ><span>Menu &amp; AKG</span></a
+            ><span>Menu &amp; PO</span></a
           >
           <a
             href="./supplier.html"
@@ -157,7 +158,8 @@
           </div>
           <div id="authContainer">
             <button
-              onclick="handleLoginClick()"
+              data-action="google-login"
+              type="button"
               class="flex items-center gap-2 px-3 sm:px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs rounded-xl"
             >
               <i class="fa-brands fa-google"></i
@@ -327,6 +329,7 @@
                 placeholder="Nama PIC SPPG"
                 class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
               />
+              <div class="mt-3 flex items-center gap-3"><img id="sppPicSignaturePreview" alt="Pratinjau tanda tangan PIC SPPG" class="hidden h-14 w-36 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppPicSignatureFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Foto tanda tangan PIC SPPG</label><input id="sppPicSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppPicSignatureStatus" class="mt-1 text-[10px] text-slate-500">PNG, JPG, atau WebP; akan dikompres sebelum disimpan.</p></div><button id="removeSppPicSignatureBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
             </div>
             <div>
               <label
@@ -341,6 +344,7 @@
                 placeholder="Nama akuntan"
                 class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
               />
+              <div class="mt-3 flex items-center gap-3"><img id="sppAccountantSignaturePreview" alt="Pratinjau tanda tangan akuntan" class="hidden h-14 w-36 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppAccountantSignatureFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Foto tanda tangan akuntan</label><input id="sppAccountantSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppAccountantSignatureStatus" class="mt-1 text-[10px] text-slate-500">PNG, JPG, atau WebP; akan dikompres sebelum disimpan.</p></div><button id="removeSppAccountantSignatureBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
             </div>
             <div class="sm:col-span-2">
               <label
@@ -355,6 +359,7 @@
                 placeholder="Nama kepala SPPG"
                 class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
               />
+              <div class="mt-3 flex items-center gap-3"><img id="sppHeadSignaturePreview" alt="Pratinjau tanda tangan kepala SPPG" class="hidden h-14 w-36 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppHeadSignatureFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Foto tanda tangan Kepala SPPG</label><input id="sppHeadSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppHeadSignatureStatus" class="mt-1 text-[10px] text-slate-500">PNG, JPG, atau WebP; akan dikompres sebelum disimpan.</p></div><button id="removeSppHeadSignatureBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
             </div>
             <div>
               <label
@@ -520,7 +525,7 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=99"></script>
     <script>
       const kitchenSettingsKey = "mbgKitchenSettings";
       const kitchenFields = [
@@ -552,6 +557,12 @@
       const removeRightLogoBtn = document.getElementById("removeRightLogoBtn");
       let foundationLogoDataUrl = "";
       let rightLogoDataUrl = "";
+      const signatureSettings = {
+        sppPicSignatureDataUrl: ["sppPicSignatureFile", "sppPicSignaturePreview", "sppPicSignatureStatus", "removeSppPicSignatureBtn", "Tanda tangan PIC"],
+        sppAccountantSignatureDataUrl: ["sppAccountantSignatureFile", "sppAccountantSignaturePreview", "sppAccountantSignatureStatus", "removeSppAccountantSignatureBtn", "Tanda tangan akuntan"],
+        sppHeadSignatureDataUrl: ["sppHeadSignatureFile", "sppHeadSignaturePreview", "sppHeadSignatureStatus", "removeSppHeadSignatureBtn", "Tanda tangan Kepala SPPG"],
+      };
+      const signatureData = Object.fromEntries(Object.keys(signatureSettings).map((key) => [key, ""]));
 
       const notificationPermissionStatus = document.getElementById(
         "notificationPermissionStatus",
@@ -672,6 +683,24 @@
           savedKitchenSettings.foundationLogoDataUrl ||
           "";
         rightLogoDataUrl = savedKitchenSettings.rightLogoDataUrl || "";
+        Object.entries(signatureSettings).forEach(([key, ids]) => {
+          const [fileId, previewId, statusId, removeId, label] = ids;
+          const preview = document.getElementById(previewId);
+          const status = document.getElementById(statusId);
+          const remove = document.getElementById(removeId);
+          signatureData[key] = savedKitchenSettings[key] || "";
+          if (signatureData[key]) {
+            preview.src = signatureData[key];
+            preview.classList.remove("hidden");
+            remove.classList.remove("hidden");
+            status.textContent = `${label} tersimpan.`;
+          } else {
+            preview.removeAttribute("src");
+            preview.classList.add("hidden");
+            remove.classList.add("hidden");
+            status.textContent = "PNG, JPG, atau WebP; akan dikompres sebelum disimpan.";
+          }
+        });
         if (foundationLogoDataUrl) {
           foundationLogoPreview.src = foundationLogoDataUrl;
           foundationLogoPreview.classList.remove("hidden");
@@ -700,6 +729,66 @@
         }
         refreshKitchenMapLink();
       }
+
+      async function compressSignatureFile(file) {
+        if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 4 * 1024 * 1024)
+          throw new Error("Pilih file PNG, JPG, atau WebP maksimal 4 MB.");
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 900 / bitmap.width, 360 / bitmap.height);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close?.();
+        let quality = 0.78;
+        let blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", quality));
+        while (blob && blob.size > 90 * 1024 && quality > 0.3) {
+          quality -= 0.1;
+          blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", quality));
+        }
+        if (!blob || blob.size > 90 * 1024) throw new Error("Tanda tangan masih terlalu besar setelah dikompres.");
+        return await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error("File tanda tangan gagal dibaca."));
+          reader.readAsDataURL(blob);
+        });
+      }
+
+      Object.entries(signatureSettings).forEach(([key, ids]) => {
+        const [fileId, previewId, statusId, removeId, label] = ids;
+        const fileInput = document.getElementById(fileId);
+        const preview = document.getElementById(previewId);
+        const status = document.getElementById(statusId);
+        const remove = document.getElementById(removeId);
+        fileInput.addEventListener("change", async (event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          status.textContent = "Mengompres tanda tangan...";
+          status.className = "mt-1 text-[10px] text-sky-700";
+          try {
+            signatureData[key] = await compressSignatureFile(file);
+            preview.src = signatureData[key];
+            preview.classList.remove("hidden");
+            remove.classList.remove("hidden");
+            status.textContent = `${label} siap disimpan bersama Pengaturan.`;
+            status.className = "mt-1 text-[10px] text-emerald-700";
+          } catch (error) {
+            event.target.value = "";
+            status.textContent = error.message || "Tanda tangan gagal diproses.";
+            status.className = "mt-1 text-[10px] text-rose-600";
+          }
+        });
+        remove.addEventListener("click", () => {
+          signatureData[key] = "";
+          preview.removeAttribute("src");
+          preview.classList.add("hidden");
+          remove.classList.add("hidden");
+          fileInput.value = "";
+          status.textContent = `${label} dihapus. Simpan pengaturan untuk menerapkan perubahan.`;
+          status.className = "mt-1 text-[10px] text-slate-500";
+        });
+      });
 
       window.addEventListener("mbg-kitchen-settings-updated", () => {
         const settings = window.appState?.kitchenSettings;
@@ -895,6 +984,7 @@
           settings.foundationLogoDataUrl = foundationLogoDataUrl;
           settings.leftLogoDataUrl = foundationLogoDataUrl;
           settings.rightLogoDataUrl = rightLogoDataUrl;
+          Object.entries(signatureData).forEach(([key, value]) => { settings[key] = value; });
           try {
             if (typeof window.saveKitchenSettingsToFirebase !== "function")
               throw new Error(

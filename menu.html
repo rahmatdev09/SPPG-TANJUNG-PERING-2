@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Menu & AKG | MBG System</title>
+    <title>Menu &amp; PO | MBG System</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="theme-color" content="#0284c7" />
     <link rel="icon" href="./assets/icon-192.svg" type="image/svg+xml" />
@@ -74,7 +74,7 @@
             href="./menu.html"
             class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl bg-sky-600 text-white shadow-md shadow-sky-600/30"
             ><i class="fa-solid fa-utensils w-5 text-center"></i
-            ><span>Menu & AKG</span></a
+            ><span>Menu &amp; PO</span></a
           >
           <a
             href="./supplier.html"
@@ -152,9 +152,9 @@
             <i class="fa-solid fa-bars text-xl"></i>
           </button>
           <div>
-            <h2 class="text-xl font-bold tracking-tight">Menu & AKG</h2>
+            <h2 class="text-xl font-bold tracking-tight">Menu &amp; PO</h2>
             <p class="text-xs text-slate-500 hidden sm:block">
-              Daftar menu dan informasi angka kecukupan gizi
+              Buat menu, catat gizi per porsi, dan pesan bahan baku dalam satu formulir
             </p>
           </div>
         </div>
@@ -177,23 +177,64 @@
       </header>
       <main class="flex-1 p-6 sm:p-10 max-w-7xl w-full mx-auto space-y-6">
         <section
+          class="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6"
+        >
+          <div
+            class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <h3 class="font-bold text-base">Penerima Manfaat Harian</h3>
+              <p class="mt-1 text-xs text-slate-500">
+                Ringkasan jumlah penerima, porsi, dan sampel berdasarkan tanggal.
+              </p>
+            </div>
+            <label
+              for="menuPMDate"
+              class="flex items-center gap-2 text-xs font-semibold text-slate-600"
+            >
+              Tanggal
+              <input
+                id="menuPMDate"
+                type="date"
+                onchange="renderMenuPMSummary()"
+                class="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700"
+              />
+            </label>
+          </div>
+          <div
+            id="menuPMSummaryCards"
+            class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+          >
+            <div
+              class="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-500 sm:col-span-2 xl:col-span-4"
+              role="status"
+            >
+              <i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat ringkasan PM...
+            </div>
+          </div>
+          <p class="mt-4 text-[11px] text-slate-400">
+            Sampel dihitung terpisah sebagai informasi, dan sudah termasuk dalam total porsi besar.
+            Tanggal hari ini memakai data PM aktif; tanggal lain memakai rekap harian yang tersimpan.
+          </p>
+        </section>
+        <section
           class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm"
         >
           <div
             class="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
             <div>
-              <h3 class="font-bold text-base">Daftar Menu</h3>
+              <h3 class="font-bold text-base">Daftar Menu &amp; PO</h3>
               <p class="text-xs text-slate-500 mt-1">
-                Simpan menu harian beserta informasi AKG-nya di Firebase.
+                Ringkasan AKG porsi besar/kecil, pagu, belanja, dan sisa pagu setiap menu.
               </p>
             </div>
             <button
               type="button"
-              onclick="openMenuModal()"
+              onclick="openPurchaseOrderModal()"
               class="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs rounded-xl shadow-md"
             >
-              <i class="fa-solid fa-plus"></i> Tambah Menu
+              <i class="fa-solid fa-plus"></i> Tambah Menu &amp; PO
             </button>
           </div>
           <label class="mt-5 block relative max-w-md"
@@ -211,30 +252,27 @@
         <section
           class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden"
         >
-          <div class="overflow-x-auto custom-scrollbar">
+          <div class="overflow-x-auto custom-scrollbar menu-table-scroll">
             <table
-              class="w-full min-w-[1050px] text-left text-xs text-slate-600"
+              class="w-full min-w-[1120px] text-left text-xs text-slate-600 menu-list-table"
             >
               <thead
                 class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider"
               >
                 <tr>
-                  <th class="px-4 py-4 w-36">Tanggal</th>
-                  <th class="px-4 py-4 min-w-52">Nama Menu</th>
-                  <th class="px-4 py-4">Energi (kkal)</th>
-                  <th class="px-4 py-4">Protein (g)</th>
-                  <th class="px-4 py-4">Lemak (g)</th>
-                  <th class="px-4 py-4">Karbohidrat (g)</th>
-                  <th class="px-4 py-4">Serat (g)</th>
-                  <th class="px-4 py-4">Suhu (°C)</th>
-                  <th class="px-4 py-4 text-right">Aksi</th>
+                  <th class="px-3 py-4 w-32">Tanggal</th>
+                  <th class="px-3 py-4 min-w-52">Menu &amp; Foto Porsi</th>
+                  <th class="px-3 py-4 min-w-72">AKG Porsi Besar &amp; Kecil</th>
+                  <th class="px-3 py-4 min-w-44">Pagu &amp; Belanja</th>
+                  <th class="px-3 py-4 min-w-40">Sisa Pagu</th>
+                  <th class="px-3 py-4 w-28 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody id="menuTableBody" class="divide-y divide-slate-100">
                 <tr>
-                  <td colspan="9" class="px-5 py-10 text-center text-sky-700">
+                  <td colspan="6" class="px-5 py-10 text-center text-sky-700">
                     <i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat data
-                    menu dari Firebase...
+                    menu dan PO dari Firebase...
                   </td>
                 </tr>
               </tbody>
@@ -253,7 +291,7 @@
       class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
     >
       <div
-        class="bg-white rounded-2xl w-full max-w-xl p-6 shadow-2xl border border-slate-200"
+        class="max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
       >
         <div
           class="flex items-center justify-between border-b border-slate-100 pb-4 mb-5"
@@ -287,6 +325,7 @@
               id="menuTanggal"
               type="date"
               required
+              onchange="updateMenuPMCounts()"
               class="w-full px-3.5 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-sky-500"
             />
           </div>
@@ -304,6 +343,18 @@
               class="w-full px-3.5 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-sky-500"
             />
           </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label for="menuPorsiBesar" class="mb-1.5 block text-xs font-semibold text-slate-700">Porsi besar</label>
+              <input id="menuPorsiBesar" type="number" min="0" step="1" value="0" readonly required class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3" />
+            </div>
+            <div>
+              <label for="menuPorsiKecil" class="mb-1.5 block text-xs font-semibold text-slate-700">Porsi kecil</label>
+              <input id="menuPorsiKecil" type="number" min="0" step="1" value="0" readonly required class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3" />
+            </div>
+          </div>
+          <p class="-mt-2 text-[10px] text-slate-500">Jumlah porsi otomatis mengikuti rekap Penerima Manfaat pada tanggal yang dipilih.</p>
+          <h4 class="text-xs font-bold text-slate-800">AKG Porsi Besar</h4>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
@@ -381,31 +432,34 @@
               />
             </div>
           </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label
-                for="menuSuhu"
-                class="mb-1.5 block text-xs font-semibold text-slate-700"
-                >Suhu menu (°C)</label
-              ><input
-                id="menuSuhu"
-                type="number"
-                min="0"
-                max="100"
-                step="0.1"
-                inputmode="decimal"
-                placeholder="Contoh: 72"
-                class="w-full rounded-xl border border-slate-200 px-3.5 py-3 outline-none focus:ring-2 focus:ring-sky-500"
-              />
-              <p class="mt-1 text-[10px] text-slate-400">
-                Opsional, catat suhu saat penyajian.
+          <section class="rounded-xl border border-slate-200 p-4">
+            <h4 class="mb-3 text-xs font-bold text-slate-800">AKG Porsi Kecil</h4>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label class="text-xs font-semibold text-slate-700">Energi (kkal)<input id="menuAkgKecilEnergi" type="number" min="0" step="any" required placeholder="Contoh: 450" class="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-3 outline-none focus:ring-2 focus:ring-sky-500" /></label>
+              <label class="text-xs font-semibold text-slate-700">Protein (g)<input id="menuAkgKecilProtein" type="number" min="0" step="any" required placeholder="Contoh: 18" class="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-3 outline-none focus:ring-2 focus:ring-sky-500" /></label>
+              <label class="text-xs font-semibold text-slate-700">Lemak (g)<input id="menuAkgKecilLemak" type="number" min="0" step="any" required placeholder="Contoh: 14" class="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-3 outline-none focus:ring-2 focus:ring-sky-500" /></label>
+              <label class="text-xs font-semibold text-slate-700">Karbohidrat (g)<input id="menuAkgKecilKarbohidrat" type="number" min="0" step="any" required placeholder="Contoh: 58" class="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-3 outline-none focus:ring-2 focus:ring-sky-500" /></label>
+              <label class="text-xs font-semibold text-slate-700 sm:col-span-2">Serat (g)<input id="menuAkgKecilSerat" type="number" min="0" step="any" required placeholder="Contoh: 6" class="mt-1 w-full rounded-xl border border-slate-200 px-3.5 py-3 outline-none focus:ring-2 focus:ring-sky-500" /></label>
+            </div>
+          </section>
+          <section
+            id="menuPurchaseOrderDetails"
+            class="hidden rounded-xl border border-emerald-100 bg-emerald-50/50 p-4"
+          >
+            <div class="mb-3">
+              <h4 class="text-xs font-bold text-slate-800">Barang dari Purchase Order</h4>
+              <p class="mt-1 text-[10px] text-slate-500">
+                Rincian PO yang tersimpan untuk menu ini ditampilkan di sini.
               </p>
             </div>
+            <div id="menuPurchaseOrderDetailsBody" class="space-y-3"></div>
+          </section>
+          <div class="grid grid-cols-1 gap-3">
             <div>
               <label
                 for="menuFoto"
                 class="mb-1.5 block text-xs font-semibold text-slate-700"
-                >Foto menu</label
+                >Foto porsi besar</label
               ><input
                 id="menuFoto"
                 type="file"
@@ -415,12 +469,12 @@
                 class="block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:font-semibold file:text-sky-700"
               />
               <p id="menuPhotoStatus" class="mt-1 text-[10px] text-slate-400">
-                JPG, PNG, atau WebP. Foto akan dikompres otomatis.
+                Foto porsi besar untuk menu yang dipilih.
               </p>
               <div class="mt-2 flex items-start gap-2">
                 <img
                   id="menuPhotoPreview"
-                  alt="Pratinjau foto menu"
+                  alt="Pratinjau foto porsi besar"
                   class="hidden h-20 w-28 rounded-lg border border-slate-200 bg-slate-50 object-cover"
                 /><button
                   id="menuPhotoRemove"
@@ -432,6 +486,15 @@
                 </button>
               </div>
             </div>
+            <section class="rounded-xl border border-slate-200 p-4">
+              <label for="menuFotoKecil" class="mb-1.5 block text-xs font-semibold text-slate-700">Foto porsi kecil</label>
+              <input id="menuFotoKecil" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onchange="handleMenuSmallPhotoChange(this)" class="block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:font-semibold file:text-sky-700" />
+              <p id="menuPhotoSmallStatus" class="mt-1 text-[10px] text-slate-400">Foto porsi kecil untuk menu yang dipilih.</p>
+              <div class="mt-2 flex items-start gap-2">
+                <img id="menuPhotoSmallPreview" alt="Pratinjau foto porsi kecil" class="hidden h-20 w-28 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
+                <button id="menuPhotoSmallRemove" type="button" onclick="removeMenuSmallPhoto()" class="hidden rounded-lg px-2.5 py-2 text-[10px] font-semibold text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can mr-1"></i>Hapus foto porsi kecil</button>
+              </div>
+            </section>
           </div>
           <p class="text-[11px] text-slate-400 -mt-2">
             Nilai AKG tersimpan terpisah agar mudah dibaca dan dianalisis.
@@ -458,6 +521,179 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js"></script>
+    <div
+      id="purchaseOrderModal"
+      onclick="if (event.target === this) closePurchaseOrderModal();"
+      class="fixed inset-0 z-[60] hidden items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-sm"
+    >
+      <div
+        class="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
+      >
+        <div
+          class="mb-5 flex items-center justify-between border-b border-slate-100 pb-4"
+        >
+          <div>
+            <h3 id="purchaseOrderModalTitle" class="text-base font-bold text-slate-800">Tambah Menu &amp; PO</h3>
+            <p class="mt-1 text-xs text-slate-500">
+              Data menu, porsi dari PM, AKG, foto, dan bahan baku disimpan bersama ke Firebase.
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick="closePurchaseOrderModal()"
+            class="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"
+            aria-label="Tutup formulir Menu dan PO"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <form id="purchaseOrderForm" onsubmit="createPurchaseOrder(event)" class="space-y-4">
+          <input id="purchaseOrderId" type="hidden" />
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label for="purchaseOrderDate" class="mb-1.5 block text-xs font-semibold text-slate-700">Tanggal PO</label>
+              <input id="purchaseOrderDate" type="date" required class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+            <div>
+              <label for="purchaseOrderMenuDate" class="mb-1.5 block text-xs font-semibold text-slate-700">Tanggal menu / distribusi</label>
+              <input id="purchaseOrderMenuDate" type="date" required onchange="updatePurchaseOrderPMValues()" class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+          </div>
+          <div>
+            <label for="purchaseOrderMenuName" class="mb-1.5 block text-xs font-semibold text-slate-700">Menu</label>
+            <input id="purchaseOrderMenuName" type="text" maxlength="160" required placeholder="Contoh: Nasi ayam, sayur, dan buah" class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:ring-2 focus:ring-sky-500" />
+            <input id="purchaseOrderMenuId" type="hidden" />
+          </div>
+          <div class="rounded-xl border border-indigo-100 bg-indigo-50 p-4">
+            <h4 class="text-xs font-bold text-indigo-900">Total porsi dari Penerima Manfaat</h4>
+            <div class="mt-3 grid grid-cols-2 gap-3">
+              <div class="rounded-lg bg-white p-3">
+                <p class="text-[10px] font-semibold uppercase text-slate-500">Porsi besar</p>
+                <p id="purchaseOrderPorsiBesar" class="mt-1 text-lg font-extrabold text-indigo-800">-</p>
+              </div>
+              <div class="rounded-lg bg-white p-3">
+                <p class="text-[10px] font-semibold uppercase text-slate-500">Porsi kecil</p>
+                <p id="purchaseOrderPorsiKecil" class="mt-1 text-lg font-extrabold text-indigo-800">-</p>
+              </div>
+            </div>
+            <p id="purchaseOrderPortionStatus" class="mt-2 text-[10px] text-slate-500">Jumlah diambil dari rekap PM pada tanggal menu.</p>
+          </div>
+          <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <section class="rounded-xl border border-slate-200 p-4">
+              <h4 class="mb-3 text-xs font-bold text-slate-800">AKG Porsi Besar</h4>
+              <div class="grid grid-cols-2 gap-3">
+                <label class="text-[10px] font-semibold text-slate-600">Energi (kkal)<input id="purchaseOrderAkgBesarEnergi" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Protein (g)<input id="purchaseOrderAkgBesarProtein" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Lemak (g)<input id="purchaseOrderAkgBesarLemak" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Karbohidrat (g)<input id="purchaseOrderAkgBesarKarbohidrat" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Serat (g)<input id="purchaseOrderAkgBesarSerat" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+              </div>
+            </section>
+            <section class="rounded-xl border border-slate-200 p-4">
+              <h4 class="mb-3 text-xs font-bold text-slate-800">AKG Porsi Kecil</h4>
+              <div class="grid grid-cols-2 gap-3">
+                <label class="text-[10px] font-semibold text-slate-600">Energi (kkal)<input id="purchaseOrderAkgKecilEnergi" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Protein (g)<input id="purchaseOrderAkgKecilProtein" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Lemak (g)<input id="purchaseOrderAkgKecilLemak" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Karbohidrat (g)<input id="purchaseOrderAkgKecilKarbohidrat" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+                <label class="text-[10px] font-semibold text-slate-600">Serat (g)<input id="purchaseOrderAkgKecilSerat" type="number" min="0" step="any" required class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-xs" /></label>
+              </div>
+            </section>
+          </div>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <section class="rounded-xl border border-slate-200 p-4">
+              <label for="purchaseOrderFotoBesar" class="mb-2 block text-xs font-bold text-slate-800">Foto Porsi Besar</label>
+              <input id="purchaseOrderFotoBesar" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onchange="handlePurchaseOrderPortionPhotoChange(this, 'besar')" class="block w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-[10px] file:mr-2 file:rounded-md file:border-0 file:bg-sky-50 file:px-2 file:py-1.5 file:font-semibold file:text-sky-700" />
+              <p id="purchaseOrderPhotoBesarStatus" class="mt-1 text-[10px] text-slate-400">JPG, PNG, atau WebP.</p>
+              <div class="mt-2 flex items-start gap-2">
+                <img id="purchaseOrderPhotoBesarPreview" alt="Pratinjau foto porsi besar" class="hidden h-24 w-32 rounded-lg border border-slate-200 object-cover" />
+                <button id="purchaseOrderPhotoBesarRemove" type="button" onclick="removePurchaseOrderPortionPhoto('besar')" class="hidden rounded-lg px-2 py-2 text-[10px] font-semibold text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can mr-1"></i>Hapus foto</button>
+              </div>
+            </section>
+            <section class="rounded-xl border border-slate-200 p-4">
+              <label for="purchaseOrderFotoKecil" class="mb-2 block text-xs font-bold text-slate-800">Foto Porsi Kecil</label>
+              <input id="purchaseOrderFotoKecil" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onchange="handlePurchaseOrderPortionPhotoChange(this, 'kecil')" class="block w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-[10px] file:mr-2 file:rounded-md file:border-0 file:bg-sky-50 file:px-2 file:py-1.5 file:font-semibold file:text-sky-700" />
+              <p id="purchaseOrderPhotoKecilStatus" class="mt-1 text-[10px] text-slate-400">JPG, PNG, atau WebP.</p>
+              <div class="mt-2 flex items-start gap-2">
+                <img id="purchaseOrderPhotoKecilPreview" alt="Pratinjau foto porsi kecil" class="hidden h-24 w-32 rounded-lg border border-slate-200 object-cover" />
+                <button id="purchaseOrderPhotoKecilRemove" type="button" onclick="removePurchaseOrderPortionPhoto('kecil')" class="hidden rounded-lg px-2 py-2 text-[10px] font-semibold text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can mr-1"></i>Hapus foto</button>
+              </div>
+            </section>
+          </div>
+          <div class="rounded-xl border border-emerald-100 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-800">
+            Supplier per bahan otomatis dari Master Barang:
+            <strong id="purchaseOrderSupplierDisplay" class="ml-1">Pilih barang</strong>
+            <span id="purchaseOrderSupplierNotice" class="mt-1 block text-[10px] text-emerald-700"></span>
+          </div>
+          <div class="rounded-xl border border-slate-200">
+            <div class="flex flex-col gap-2 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h4 class="text-xs font-bold text-slate-800">Barang yang dipesan</h4>
+                <p class="mt-1 text-[10px] text-slate-500">Pilih bahan baku dari Master Barang. Harga dan supplier tiap barang terisi otomatis; barang yang disimpan bersama PO langsung masuk ke Kelola Barang.</p>
+              </div>
+              <button type="button" onclick="addPurchaseOrderItem()" class="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100">
+                <i class="fa-solid fa-plus"></i> Tambah barang
+              </button>
+            </div>
+            <div id="purchaseOrderItems" class="space-y-3 p-4"></div>
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="rounded-xl border border-amber-100 bg-amber-50 p-4">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Pagu Menu</p>
+              <p id="purchaseOrderBudget" class="mt-2 text-lg font-extrabold text-amber-900">-</p>
+            </div>
+            <div class="rounded-xl border border-sky-100 bg-sky-50 p-4">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-sky-700">Total Belanja</p>
+              <p id="purchaseOrderTotal" class="mt-2 text-lg font-extrabold text-sky-900">Rp0</p>
+            </div>
+            <div class="rounded-xl border border-emerald-100 bg-emerald-50 p-4">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Sisa Pagu</p>
+              <p id="purchaseOrderRemaining" class="mt-2 text-lg font-extrabold text-emerald-900">-</p>
+            </div>
+          </div>
+          <p id="purchaseOrderBudgetNote" class="text-[10px] text-slate-500">
+            Pagu dihitung dari jumlah porsi besar dan kecil pada tanggal menu.
+          </p>
+          <div>
+            <label for="purchaseOrderNote" class="mb-1.5 block text-xs font-semibold text-slate-700">Catatan (opsional)</label>
+            <textarea id="purchaseOrderNote" rows="2" maxlength="500" placeholder="Catatan tambahan untuk supplier" class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:ring-2 focus:ring-sky-500"></textarea>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            <p class="text-[10px] text-slate-500">Harga dan supplier baru diambil dari Master Barang. Saat mengedit, snapshot PO tetap dipakai. Menu, PO, dan bahan disimpan ke Firebase sebelum gambar dibagikan.</p>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closePurchaseOrderModal()" class="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-200">Batal</button>
+              <button id="createPurchaseOrderBtn" type="submit" data-action="print" class="rounded-xl bg-sky-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-sky-700">
+                <i class="fa-solid fa-file-circle-check mr-1"></i><span id="createPurchaseOrderBtnLabel">Simpan Menu &amp; PO</span>
+              </button>
+              <button type="submit" data-action="whatsapp" class="rounded-xl bg-green-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-green-700">
+                <i class="fa-brands fa-whatsapp mr-1"></i>Bagikan ke WhatsApp
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div
+      id="purchaseOrderShareModal"
+      onclick="if (event.target === this) closePurchaseOrderShareModal();"
+      class="fixed inset-0 z-[70] hidden items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-sm"
+    >
+      <section class="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+        <div class="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h3 class="font-bold text-slate-800">Bagikan PO sebagai Gambar</h3>
+            <p class="mt-1 text-xs text-slate-500">Gambar memakai kop yayasan/SPPG dan format PO per supplier: tanggal menu, nama menu, AKG, bahan makanan, merek, harga, kebutuhan, dan keterangan.</p>
+          </div>
+          <button type="button" onclick="closePurchaseOrderShareModal()" class="rounded-full bg-slate-100 p-2 text-slate-500" aria-label="Tutup bagikan gambar"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <img id="purchaseOrderSharePreview" alt="Pratinjau gambar Purchase Order" class="max-h-[55vh] w-full rounded-xl border border-slate-200 bg-slate-50 object-contain" />
+        <div class="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" onclick="closePurchaseOrderShareModal()" class="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-700">Tutup</button>
+          <button type="button" onclick="downloadPurchaseOrderImage()" class="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700"><i class="fa-solid fa-download mr-1"></i>Unduh Gambar</button>
+          <button type="button" onclick="sharePurchaseOrderImage()" class="rounded-xl bg-green-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-green-700"><i class="fa-brands fa-whatsapp mr-1"></i>Kirim ke WhatsApp</button>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="./app.js?v=117"></script>
   </body>
 </html>

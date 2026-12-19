@@ -70,7 +70,7 @@
             href="./menu.html"
             class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-slate-800 hover:text-white"
             ><i class="fa-solid fa-utensils w-5 text-center"></i
-            ><span>Menu &amp; AKG</span></a
+            ><span>Menu &amp; PO</span></a
           >
           <a
             href="./supplier.html"
@@ -187,7 +187,7 @@
                 id="masterBarangSearch"
                 type="search"
                 oninput="renderMasterBarangTable()"
-                placeholder="Nama barang atau satuan..."
+                placeholder="Nama barang, satuan, atau supplier..."
                 class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm outline-none focus:border-sky-300 focus:bg-white focus:ring-2 focus:ring-sky-500/20"
             /></label>
             <div class="grid grid-cols-2 gap-2 sm:flex">
@@ -219,7 +219,7 @@
         >
           <div class="overflow-x-auto">
             <table
-              class="w-full min-w-[640px] text-left text-xs text-slate-600"
+              class="w-full min-w-[900px] text-left text-xs text-slate-600"
             >
               <thead
                 class="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500"
@@ -228,6 +228,8 @@
                   <th class="px-5 py-4">Nama Barang</th>
                   <th class="px-5 py-4">Kategori</th>
                   <th class="px-5 py-4">Satuan</th>
+                  <th class="px-5 py-4">Harga Satuan</th>
+                  <th class="px-5 py-4">Supplier Default</th>
                   <th class="px-5 py-4">Diperbarui</th>
                   <th class="px-5 py-4 text-right">Aksi</th>
                 </tr>
@@ -237,7 +239,7 @@
                 class="divide-y divide-slate-100"
               >
                 <tr>
-                  <td colspan="5" class="px-5 py-10 text-center text-sky-700">
+                  <td colspan="7" class="px-5 py-10 text-center text-sky-700">
                     <i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat
                     master barang...
                   </td>
@@ -311,6 +313,32 @@
               placeholder="kg, dus, ball, pcs"
               class="w-full rounded-xl border border-slate-200 px-3.5 py-3"
           /></label>
+          <label class="block"
+            ><span class="mb-1.5 block font-semibold">Harga satuan</span
+            ><input
+              id="masterBarangPrice"
+              type="number"
+              min="0"
+              step="any"
+              placeholder="Contoh: 15000"
+              class="w-full rounded-xl border border-slate-200 px-3.5 py-3"
+          /></label>
+          <p class="-mt-2 text-[10px] text-slate-500">
+            Wajib untuk bahan baku. Harga ini otomatis dipakai pada form PO.
+          </p>
+          <label class="block"
+            ><span class="mb-1.5 block font-semibold">Supplier default</span
+            ><select
+              id="masterBarangSupplier"
+              required
+              onchange="this.dataset.pendingSupplierId=this.value;this.dataset.pendingSupplierName=this.options[this.selectedIndex]?.textContent||''"
+              class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3"
+            >
+              <option value="">Memuat supplier...</option>
+            </select>
+            <span class="mt-1 block text-[10px] text-slate-500"
+              >Supplier otomatis digunakan pada PO dan surat permintaan pembayaran.</span
+          ></label>
           <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <button
               type="button"
@@ -328,10 +356,38 @@
         </form>
       </section>
     </div>
+    <div id="masterBarangDeleteModal" class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-labelledby="masterBarangDeleteTitle" aria-describedby="masterBarangDeleteText">
+      <section class="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-2xl">
+        <div class="h-1.5 bg-gradient-to-r from-rose-400 via-red-500 to-orange-400"></div>
+        <div class="p-6 text-center sm:p-7">
+          <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 ring-8 ring-rose-50/60"><i class="fa-solid fa-trash-can text-2xl"></i></div>
+          <span class="text-[10px] font-bold uppercase tracking-[.18em] text-rose-500">Konfirmasi tindakan</span>
+          <h3 id="masterBarangDeleteTitle" class="mt-1 text-lg font-bold text-slate-800">Hapus master barang?</h3>
+          <p id="masterBarangDeleteText" class="mt-2 text-sm leading-6 text-slate-500"></p>
+          <p class="mt-4 rounded-xl bg-amber-50 px-3 py-2.5 text-left text-xs leading-5 text-amber-800"><i class="fa-solid fa-circle-info mr-1.5"></i>Data yang dihapus tidak dapat dikembalikan.</p>
+          <div class="mt-6 grid grid-cols-2 gap-3">
+            <button type="button" onclick="closeMasterBarangDeleteModal()" class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50">Batal</button>
+            <button id="masterBarangDeleteButton" type="button" onclick="executeMasterBarangDelete()" class="rounded-xl bg-rose-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-rose-200 transition hover:bg-rose-700"><i class="fa-solid fa-trash-can mr-1.5"></i>Ya, Hapus</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div id="masterBarangDeleteSuccessModal" class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="masterBarangDeleteSuccessTitle" aria-describedby="masterBarangDeleteSuccessText">
+      <section class="w-full max-w-sm overflow-hidden rounded-3xl border border-emerald-100 bg-white shadow-2xl">
+        <div class="h-1.5 bg-gradient-to-r from-emerald-400 via-teal-500 to-sky-400"></div>
+        <div class="p-7 text-center">
+          <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/60"><i class="fa-solid fa-check text-2xl"></i></div>
+          <span class="text-[10px] font-bold uppercase tracking-[.18em] text-emerald-600">Berhasil</span>
+          <h3 id="masterBarangDeleteSuccessTitle" class="mt-1 text-lg font-bold text-slate-800">Master barang dihapus</h3>
+          <p id="masterBarangDeleteSuccessText" class="mt-2 text-sm leading-6 text-slate-500"></p>
+          <button type="button" onclick="closeMasterBarangDeleteSuccessModal()" class="mt-6 w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-200 transition hover:bg-emerald-700"><i class="fa-solid fa-check mr-1.5"></i>Mengerti</button>
+        </div>
+      </section>
+    </div>
     <div
       id="toastContainer"
       class="pointer-events-none fixed bottom-5 right-5 z-[60] flex flex-col gap-2"
     ></div>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=121"></script>
   </body>
 </html>

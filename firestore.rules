@@ -18,7 +18,7 @@ service cloud.firestore {
         || (signedIn()
           && exists(accountPath())
           && get(accountPath()).data.active == true
-          && get(accountPath()).data.role in ['super_admin', 'admin_logistik']);
+          && get(accountPath()).data.role in ['super_admin', 'admin_logistik', 'ahli_gizi', 'akuntan', 'aslap']);
     }
 
     function isSuperAdmin() {
@@ -30,11 +30,25 @@ service cloud.firestore {
       return hasActiveAccount() && get(accountPath()).data.role == 'admin_logistik';
     }
 
+    function isOperationalAdmin() {
+      return isSuperAdmin()
+        || (hasActiveAccount()
+          && get(accountPath()).data.role in ['admin_logistik', 'aslap']);
+    }
+
+    function canWriteOperationalData() {
+      return isOperationalAdmin()
+        || (hasActiveAccount() && get(accountPath()).data.role == 'ahli_gizi');
+    }
+
+    function canApproveBarangFinal() {
+      return isOperationalAdmin()
+        || (hasActiveAccount() && get(accountPath()).data.role == 'akuntan');
+    }
+
     function hasPremiumAppAccess() {
       return isDesignatedSuperAdmin()
-        || (hasActiveAccount()
-          && (get(accountPath()).data.role == 'super_admin'
-            || get(accountPath()).data.plan == 'premium'));
+        || hasActiveAccount();
     }
 
     match /app_users/{email} {
@@ -45,58 +59,100 @@ service cloud.firestore {
     }
 
     match /mbg_items/{itemId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if canWriteOperationalData() || (canApproveBarangFinal()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statusSuperAdmin']));
     }
 
     match /operational_items/{itemId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin() || (hasActiveAccount()
+        && get(accountPath()).data.role == 'akuntan'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statusSuperAdmin']));
     }
 
     match /master_items/{itemId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin();
     }
 
     match /inventory_items/{itemId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin();
     }
 
     match /app_metadata/{metadataId} {
       allow get: if hasPremiumAppAccess();
-      allow create, update: if hasPremiumAppAccess();
+      allow create, update: if isOperationalAdmin();
     }
 
     match /app_settings/{settingId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin();
     }
 
     match /suppliers/{supplierId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin();
     }
 
     match /menus/{menuId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin()
+        || (hasActiveAccount() && get(accountPath()).data.role == 'ahli_gizi');
+    }
+
+    match /purchase_orders/{orderId} {
+      allow read: if hasPremiumAppAccess();
+      allow create: if (isOperationalAdmin()
+        || (hasActiveAccount() && get(accountPath()).data.role == 'ahli_gizi'))
+        && request.resource.data.keys().hasAll(['number', 'date', 'menuId', 'menuName', 'supplier', 'items', 'createdAt', 'createdBy'])
+        && request.resource.data.number is string
+        && request.resource.data.menuName is string
+        && request.resource.data.supplier is map
+        && request.resource.data.items is list;
+      allow update: if (isOperationalAdmin()
+        || (hasActiveAccount() && get(accountPath()).data.role == 'ahli_gizi'))
+        && request.resource.data.keys().hasAll(['number', 'date', 'menuId', 'menuName', 'supplier', 'items', 'createdAt', 'createdBy'])
+        && request.resource.data.number is string
+        && request.resource.data.menuName is string
+        && request.resource.data.supplier is map
+        && request.resource.data.items is list
+        && request.resource.data.number == resource.data.number
+        && request.resource.data.menuId == resource.data.menuId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if false;
     }
 
     match /limbah/{limbahId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if canWriteOperationalData();
     }
 
     match /payment_letters/{letterId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin() || (hasActiveAccount() && get(accountPath()).data.role == 'akuntan');
     }
 
     match /barang_arrival_photos/{photoId} {
-      allow read, write: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess();
+      allow write: if canWriteOperationalData();
+    }
+
+    match /documents/{documentId} {
+      allow read: if hasPremiumAppAccess();
+      allow write: if isOperationalAdmin() || (hasActiveAccount() && get(accountPath()).data.role == 'akuntan');
     }
 
     match /pms/{pmId} {
       allow read: if hasPremiumAppAccess();
-      allow write: if isSuperAdmin();
+      allow write: if isOperationalAdmin();
     }
 
     match /pm_daily_history/{recordId} {
       allow read: if hasPremiumAppAccess();
-      allow create, update: if isSuperAdmin()
+      allow create, update: if isOperationalAdmin()
         && request.resource.data.date == recordId
         && request.resource.data.pmCount is number
         && request.resource.data.totalPenerima is number
@@ -105,7 +161,7 @@ service cloud.firestore {
         && request.resource.data.totalPagu is number
         && request.resource.data.totalInsentifMitra is number
         && request.resource.data.pmDetails is list;
-      allow delete: if isSuperAdmin();
+      allow delete: if isOperationalAdmin();
     }
 
     match /{document=**} {

@@ -7,6 +7,23 @@
 
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="theme-color" content="#0284c7" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <script>
+      (async () => {
+        if (localStorage.getItem("mbgFreshBundle") !== "v99") {
+          if ("serviceWorker" in navigator) {
+            for (const registration of await navigator.serviceWorker.getRegistrations()) {
+              await registration.unregister();
+            }
+          }
+          if ("caches" in window) {
+            for (const name of await caches.keys()) await caches.delete(name);
+          }
+          localStorage.setItem("mbgFreshBundle", "v99");
+          location.reload();
+        }
+      })();
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="MBG" />
@@ -118,7 +135,7 @@
             id="nav-menu"
             class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
             ><i class="fa-solid fa-utensils w-5 text-center"></i
-            ><span>Menu &amp; AKG</span></a
+            ><span>Menu &amp; PO</span></a
           >
           <a
             href="./supplier.html"
@@ -452,7 +469,7 @@
                 </div>
                 <div class="border-r border-slate-200"></div>
                 <div>
-                  <p class="text-slate-400">Persetujuan Super Admin</p>
+                  <p class="text-slate-400">Persetujuan Pengelola</p>
                   <p
                     class="font-bold text-sky-600 text-sm"
                     id="superAdminApprovedBadge"
@@ -560,7 +577,7 @@
                     <th class="py-4 px-5 text-center">Kebutuhan / Datang</th>
                     <th class="py-4 px-5 text-center">Tipe</th>
                     <th class="py-4 px-5 text-center">Status Admin</th>
-                    <th class="py-4 px-5 text-center">Status Super Admin</th>
+                    <th class="py-4 px-5 text-center">Status Pengelola</th>
                     <th class="py-4 px-5 text-right">Aksi</th>
                   </tr>
                 </thead>
@@ -745,12 +762,12 @@
                 class="hidden mt-3 p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800"
               >
                 Google Drive API belum aktif untuk project
-                <strong>sppg-abc46</strong>. Aktifkan di Google Cloud Console,
+                <strong>sppg-tanjung-pering-2</strong>. Aktifkan di Google Cloud Console,
                 pastikan OAuth mengizinkan scope Drive, lalu tunggu beberapa
                 menit lalu muat ulang halaman.
                 <a
                   class="inline-block mt-1 font-bold underline"
-                  href="https://console.cloud.google.com/apis/library/drive.googleapis.com?project=sppg-abc46"
+                  href="https://console.cloud.google.com/apis/library/drive.googleapis.com?project=sppg-tanjung-pering-2"
                   target="_blank"
                   rel="noopener"
                   >Buka pengaturan Google Drive API</a
@@ -1379,7 +1396,7 @@
                 class="p-3 rounded-xl border border-slate-200 flex items-center justify-between"
               >
                 <span class="font-medium text-slate-600"
-                  >Status Super Admin:</span
+                  >Status Pengelola:</span
                 >
                 <span id="detailStatusSuperAdmin" class="font-bold">--</span>
                 <button
@@ -1751,6 +1768,6 @@
       src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       crossorigin=""
     ></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=99"></script>
   </body>
 </html>

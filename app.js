@@ -8,6 +8,7 @@ import {
   deleteDoc,
   getDoc,
   writeBatch,
+  runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import {
   getAuth,
@@ -27,6 +28,9 @@ const firebaseConfig = {
   appId: "1:871982906822:web:0cefb8dc71c1e09d5706c7",
   measurementId: "G-9RLD44C7HZ",
 };
+const SPP_DRIVE_FOLDER_ID = "1FDdyffOW3IPyufzb2gu_jAgNb2yXlrJD";
+const GOOGLE_DRIVE_OAUTH_CLIENT_ID =
+  "871982906822-7r840tdtsmfbqd4k307se4psfafcv2hu.apps.googleusercontent.com";
 window.firebaseConfigInfo = { ...firebaseConfig };
 
 const app = initializeApp(firebaseConfig);
@@ -56,8 +60,12 @@ window.appState = {
   kitchenSettings: null,
   suppliers: [],
   suppliersLoaded: false,
+  suppliersError: "",
   menus: [],
   menusLoaded: false,
+  purchaseOrders: [],
+  purchaseOrdersLoaded: false,
+  purchaseOrdersError: "",
   limbah: [],
   limbahLoaded: false,
   limbahPage: 1,
@@ -73,8 +81,10 @@ window.appState = {
   access: null,
   pms: [],
   pmsLoaded: false,
+  pmsError: "",
   pmDailyHistory: [],
   pmDailyHistoryLoaded: false,
+  pmDailyHistoryError: "",
   dokumen: [],
   user: null,
   pendingDelete: null,
@@ -100,7 +110,17 @@ let adminArrivalPhotoPreviewUrl = null;
 let menuPhotoDataUrl = "";
 let menuPhotoSizeBytes = 0;
 let menuPhotoRemoved = false;
+let menuPhotoProcessing = false;
 let menuPhotoRequestVersion = 0;
+let menuSmallPhotoDataUrl = "";
+let menuSmallPhotoSizeBytes = 0;
+let menuSmallPhotoRemoved = false;
+let menuSmallPhotoProcessing = false;
+let menuSmallPhotoRequestVersion = 0;
+let purchaseOrderPortionPhotos = {
+  besar: { dataUrl: "", sizeBytes: 0, removed: false, processing: false, requestVersion: 0 },
+  kecil: { dataUrl: "", sizeBytes: 0, removed: false, processing: false, requestVersion: 0 },
+};
 let limbahPhotos = [];
 let limbahPhotoRequestVersion = 0;
 let sppProductPhotoLayouts = [];
@@ -109,6 +129,15 @@ let sppProductPhotoLayout = 1;
 let sppDatabaseProductPhotos = [];
 let sppDatabasePhotoLoadVersion = 0;
 let sppEditingLetterId = "";
+let sppNewLetterRef = null;
+let sppNewLetterNumber = "";
+let sppNewLetterNumberDate = "";
+let purchaseOrderShareBlob = null;
+let purchaseOrderShareOrder = null;
+let purchaseOrderShareObjectUrl = "";
+let purchaseOrderShareFilename = "";
+let salaryReceiptDraftRef = null;
+let outgoingLetterDraftRef = null;
 const ADMIN_ARRIVAL_PAGE_SIZE = 10;
 let adminArrivalVisibleCount = ADMIN_ARRIVAL_PAGE_SIZE;
 let adminArrivalFilterKey = "";
@@ -118,11 +147,169 @@ let authValidationVersion = 0;
 let accessDeniedNotice = false;
 let accountMonitorUnsubscribe = null;
 
+const paymentLetterNumberCodes = {
+  surat_permintaan_pembayaran: "SPP",
+  surat_keluar: "SK",
+  bast_ompreng: "BAST",
+  salary_receipt: "KWT",
+};
+
+function getPaymentLetterNumber(type, ref) {
+  if (type === "surat_permintaan_pembayaran")
+    return getNextSppLetterNumberPreview(
+      document.getElementById("sppLetterDate")?.value || getLocalDateString(),
+    );
+  const code = paymentLetterNumberCodes[type] || "SURAT";
+  const year = getLocalDateString().slice(0, 4);
+  return `${year}/${code}/SPPG/${ref.id}`;
+}
+
+const romanMonths = [
+  "I",
+  "II",
+  "III",
+  "IV",
+  "V",
+  "VI",
+  "VII",
+  "VIII",
+  "IX",
+  "X",
+  "XI",
+  "XII",
+];
+
+function getSppNumberDateParts(dateValue) {
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(String(dateValue || ""));
+  const month = match ? Number(match[2]) : 0;
+  if (!match || month < 1 || month > 12)
+    throw new Error("Tanggal surat SPP tidak valid untuk nomor surat.");
+  return { year: match[1], romanMonth: romanMonths[month - 1] };
+}
+
+function getSppLetterYear(letter) {
+  const dateValue = letter.date || letter.createdAt;
+  if (typeof dateValue === "string") return dateValue.slice(0, 4);
+  if (dateValue && typeof dateValue.toDate === "function")
+    return String(dateValue.toDate().getFullYear());
+  return "";
+}
+
+function getSppNumberSerialBaseline(year) {
+  const yearLetters = (window.appState.sppLetters || []).filter(
+    (letter) =>
+      letter.type === "surat_permintaan_pembayaran" &&
+      getSppLetterYear(letter) === year,
+  );
+  const numberPattern =
+    /^(\d+)\/SPP\/TJGPRG2\/(?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\/(\d{4})$/;
+  const maxExistingNumber = yearLetters.reduce((maximum, letter) => {
+    const match = numberPattern.exec(String(letter.number || "").trim());
+    return match && match[2] === year
+      ? Math.max(maximum, Number(match[1]))
+      : maximum;
+  }, 0);
+  return Math.max(yearLetters.length, maxExistingNumber);
+}
+
+function formatSppLetterNumber(sequence, dateParts) {
+  return `${String(sequence).padStart(3, "0")}/SPP/TJGPRG2/${dateParts.romanMonth}/${dateParts.year}`;
+}
+
+function getNextSppLetterNumberPreview(dateValue) {
+  const dateParts = getSppNumberDateParts(dateValue);
+  return formatSppLetterNumber(
+    getSppNumberSerialBaseline(dateParts.year) + 1,
+    dateParts,
+  );
+}
+
+async function reserveSppLetterNumber(dateValue) {
+  if (!window.appState.sppLettersLoaded)
+    throw new Error("Data surat SPP masih dimuat. Coba simpan kembali sebentar lagi.");
+  const dateParts = getSppNumberDateParts(dateValue);
+  const initialSequence = getSppNumberSerialBaseline(dateParts.year);
+  // Keep the sequence document under payment_letters to reuse its Firestore rules.
+  const counterRef = doc(
+    db,
+    "payment_letters",
+    `__spp_sequence_${dateParts.year}`,
+  );
+  const sequence = await runTransaction(db, async (transaction) => {
+    const counterSnapshot = await transaction.get(counterRef);
+    const lastSequence = Number(counterSnapshot.data()?.lastSequence || 0);
+    const nextSequence = Math.max(lastSequence, initialSequence) + 1;
+    transaction.set(counterRef, {
+      type: "__number_sequence",
+      documentType: "surat_permintaan_pembayaran",
+      year: dateParts.year,
+      lastSequence: nextSequence,
+      updatedAt: new Date().toISOString(),
+    });
+    return nextSequence;
+  });
+  return formatSppLetterNumber(sequence, dateParts);
+}
+
+function createPaymentLetterDraft(type) {
+  const ref = doc(collection(db, "payment_letters"));
+  return {
+    ref,
+    number: getPaymentLetterNumber(type, ref),
+  };
+}
+
 const USER_ROLES = {
   SUPER_ADMIN: "super_admin",
   LOGISTICS: "admin_logistik",
+  NUTRITIONIST: "ahli_gizi",
+  ACCOUNTANT: "akuntan",
+  ASLAP: "aslap",
 };
 const DESIGNATED_SUPER_ADMIN_EMAIL = "rahmatdev09@gmail.com";
+
+function getRoleLabel(role = window.appState.access?.role) {
+  return {
+    [USER_ROLES.SUPER_ADMIN]: "Super Admin",
+    [USER_ROLES.LOGISTICS]: "Admin",
+    [USER_ROLES.NUTRITIONIST]: "Ahli Gizi",
+    [USER_ROLES.ACCOUNTANT]: "Akuntan",
+    [USER_ROLES.ASLAP]: "Aslap",
+  }[role] || "Pengguna";
+}
+
+function isAdminRole(role = window.appState.access?.role) {
+  return [USER_ROLES.SUPER_ADMIN, USER_ROLES.LOGISTICS, USER_ROLES.ASLAP].includes(role);
+}
+
+function canApproveFinalBarang(role = window.appState.access?.role) {
+  return [USER_ROLES.SUPER_ADMIN, USER_ROLES.LOGISTICS, USER_ROLES.ASLAP, USER_ROLES.ACCOUNTANT].includes(role);
+}
+
+function canEditPM() {
+  return isAdminRole();
+}
+
+function canEditOperationalData() {
+  return isAdminRole();
+}
+
+function requireEditPermission(message = "Role Anda hanya dapat melihat data ini") {
+  if (isAdminRole()) return true;
+  showToast(message, "error");
+  return false;
+}
+
+function getRoleAllowedPages(role) {
+  const pages = {
+    [USER_ROLES.SUPER_ADMIN]: ["*"],
+    [USER_ROLES.LOGISTICS]: ["*"],
+    [USER_ROLES.ASLAP]: ["*"],
+    [USER_ROLES.NUTRITIONIST]: ["index.html", "barang.html", "stok.html", "menu.html", "referensi-menu.html", "limbah.html", "pm.html", "dokumen.html", "tentang.html"],
+    [USER_ROLES.ACCOUNTANT]: ["index.html", "barang.html", "master-barang.html", "stok.html", "limbah.html", "pm.html", "dokumen.html", "surat.html", "referensi-menu.html", "tentang.html"],
+  };
+  return pages[role] || [];
+}
 
 function isOperationalPage() {
   return new URLSearchParams(location.search).get("jenis") === "operasional";
@@ -176,12 +363,16 @@ function isSuperAdmin() {
 }
 
 function canUseCurrentPage(role) {
-  if (role === USER_ROLES.SUPER_ADMIN) return true;
-  if (window.appState.access?.plan !== "premium") return false;
   const page = location.pathname.split("/").pop() || "index.html";
-  return !["pm.html", "dokumen.html", "setting.html", "user.html"].includes(
-    page,
-  );
+  if (
+    page === "menu.html" &&
+    [USER_ROLES.SUPER_ADMIN, USER_ROLES.ASLAP].includes(role)
+  )
+    return true;
+  if (page === "barang.html" && isOperationalPage()) return role === USER_ROLES.ACCOUNTANT || isAdminRole(role);
+  const allowed = getRoleAllowedPages(role);
+  if (!allowed.includes("*") && !allowed.includes(page)) return false;
+  return isAdminRole(role) || role === USER_ROLES.NUTRITIONIST || role === USER_ROLES.ACCOUNTANT;
 }
 
 function renderAccessGate({
@@ -215,14 +406,14 @@ function hideAccessGate() {
 }
 
 function updateRoleNavigation() {
+  const role = window.appState.access?.role;
+  const allowedPages = getRoleAllowedPages(role);
   const superAdmin = isSuperAdmin();
-  document
-    .querySelectorAll(
-      '#nav-users, a[href="./pm.html"], a[href="./dokumen.html"], a[href="./setting.html"]',
-    )
-    .forEach((link) => {
-      link.classList.toggle("hidden", !superAdmin);
-    });
+  const currentPage = location.pathname.split("/").pop() || "index.html";
+  if (role && !canUseCurrentPage(role)) {
+    location.replace("./index.html");
+    return;
+  }
   const nav = document.querySelector("#sidebar nav");
   if (nav && !nav.querySelector("#nav-limbah")) {
     const link = document.createElement("a");
@@ -270,7 +461,6 @@ function updateRoleNavigation() {
   const barangLink = nav?.querySelector('#nav-barang, a[href="./barang.html"]');
   const operationalLink = nav?.querySelector("#nav-operasional");
   const masterBarangLink = nav?.querySelector("#nav-master-barang");
-  const currentPage = location.pathname.split("/").pop() || "index.html";
   [
     [barangLink, currentPage === "barang.html" && !isOperationalPage()],
     [operationalLink, isOperationalPage()],
@@ -297,11 +487,87 @@ function updateRoleNavigation() {
     if (after?.parentElement === nav) after.after(link);
     else nav.appendChild(link);
   }
+  if (nav && !nav.querySelector("#nav-referensi-menu")) {
+    const active = currentPage === "referensi-menu.html";
+    const link = document.createElement("a");
+    link.id = "nav-referensi-menu";
+    link.href = "./referensi-menu.html";
+    link.className = `nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${active ? "bg-sky-600 text-white shadow-md shadow-sky-600/30" : "hover:bg-slate-800 hover:text-white"}`;
+    link.innerHTML =
+      '<i class="fa-solid fa-book-open w-5 text-center"></i><span>Referensi Menu MBG</span>';
+    const after = nav.querySelector('#nav-menu, a[href="./menu.html"]');
+    if (after?.parentElement === nav) after.after(link);
+    else nav.appendChild(link);
+  }
+  nav?.querySelectorAll("a.nav-item").forEach((link) => {
+    const target = new URL(link.href, location.href);
+    const page = target.pathname.split("/").pop() || "index.html";
+    const menuRoleAllowed =
+      page === "menu.html" &&
+      [USER_ROLES.SUPER_ADMIN, USER_ROLES.ASLAP].includes(role);
+    const allowedPage = menuRoleAllowed || (page === "barang.html" && target.searchParams.get("jenis") === "operasional" ? role === USER_ROLES.ACCOUNTANT || isAdminRole(role) : allowedPages.includes("*") || allowedPages.includes(page));
+    const isAdminUsers = page === "user.html";
+    link.classList.toggle("hidden", isAdminUsers ? !superAdmin : !allowedPage);
+  });
+  const readOnly = role === USER_ROLES.NUTRITIONIST;
+  if (role) {
+    document.querySelectorAll('button[onclick="openModalPM()"]')
+      .forEach((button) => button.classList.toggle("hidden", !isAdminRole(role)));
+    document.querySelectorAll('button[onclick="saveDailyPMSnapshot()"]')
+      .forEach((button) => button.classList.toggle("hidden", !isAdminRole(role)));
+  }
+  if (role === USER_ROLES.ACCOUNTANT && currentPage === "menu.html") {
+    const addMenu = document.querySelector('button[onclick="openPurchaseOrderModal()"]');
+    addMenu?.classList.toggle("hidden", role === USER_ROLES.ACCOUNTANT);
+    document.querySelectorAll('#menuTableBody button[onclick]').forEach((button) => button.classList.toggle("hidden", role === USER_ROLES.ACCOUNTANT));
+  }
+  if (readOnly && currentPage === "index.html") {
+    document.querySelectorAll('#view-pm .pm-card-actions, #view-pm button[onclick="openModalPM()"], #view-pm button[onclick="saveDailyPMSnapshot()"]')
+      .forEach((element) => element.classList.add("hidden"));
+  }
+  if (readOnly && currentPage === "limbah.html") {
+    document.querySelector('button[onclick="openLimbahModal()"]')?.classList.add("hidden");
+  }
+  if (readOnly && currentPage === "pm.html") {
+    document.querySelector('button[onclick="openModalPM()"]')?.classList.add("hidden");
+    document.querySelector('button[onclick="saveDailyPMSnapshot()"]')?.classList.add("hidden");
+  }
+  if (readOnly && currentPage === "master-barang.html") {
+    document.querySelector('button[onclick="openMasterBarangModal()"]')?.classList.add("hidden");
+  }
+  if (role === USER_ROLES.NUTRITIONIST && currentPage === "barang.html") {
+    document.querySelector('button[onclick="openModalBarang()"]')?.classList.add("hidden");
+  }
+  if (role === USER_ROLES.NUTRITIONIST && currentPage === "barang.html" && !isOperationalPage()) {
+    document.querySelectorAll('#barangTableBody button[onclick]').forEach((button) => {
+      if (/editBarang|promptDelete/.test(button.getAttribute("onclick") || "")) button.classList.add("hidden");
+      if (/openDetailBarang/.test(button.getAttribute("onclick") || "")) button.classList.remove("hidden");
+    });
+  }
+  if (role === USER_ROLES.NUTRITIONIST && currentPage === "barang.html" && isOperationalPage()) {
+    document.querySelector('button[onclick="openModalBarang()"]')?.classList.add("hidden");
+    document.querySelectorAll('#barangTableBody button[onclick]').forEach((button) => {
+      if (/editBarang|promptDelete/.test(button.getAttribute("onclick") || "")) button.classList.add("hidden");
+    });
+  }
+  if (readOnly && currentPage === "limbah.html") {
+    document.querySelectorAll('#limbahTableBody button[onclick]').forEach((button) => {
+      if (/editLimbah|deleteLimbah/.test(button.getAttribute("onclick") || "")) button.classList.add("hidden");
+    });
+  }
+  if (readOnly && currentPage === "stok.html") {
+    document.querySelector('button[onclick="openStockItemModal()"]')?.classList.add("hidden");
+    document.querySelectorAll('#stockTableBody button[onclick], #adminPwaStockList button[onclick]').forEach((button) => {
+      if (/openStockUpdate|openStockMinimum|openStocktake|promptStockDelete/.test(button.getAttribute("onclick") || "")) button.classList.add("hidden");
+    });
+  }
 }
 
 function setupInstallPrompt() {
   const installButton = document.getElementById("installAppBtn");
   if (!installButton) return;
+
+  const installStorageKey = () => "mbgPwaInstalled";
 
   const showInstallButton = () => {
     installButton.classList.remove("hidden");
@@ -309,7 +575,7 @@ function setupInstallPrompt() {
   };
   const markInstalled = () => {
     try {
-      localStorage.setItem("mbgPwaInstalled", "true");
+      localStorage.setItem(installStorageKey(), "true");
     } catch {}
     showInstallButton();
     installButton.disabled = true;
@@ -324,7 +590,7 @@ function setupInstallPrompt() {
   const installedPreviously =
     window.matchMedia("(display-mode: standalone)").matches ||
     window.navigator.standalone === true ||
-    localStorage.getItem("mbgPwaInstalled") === "true";
+    localStorage.getItem(installStorageKey()) === "true";
   if (installedPreviously) {
     markInstalled();
     return;
@@ -572,21 +838,120 @@ async function authorizeGoogleDrive() {
     return cachedToken;
   }
   try {
-    const result = await reauthenticateWithPopup(
-      window.appState.user,
-      googleProvider,
-    );
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      saveDriveToken(credential.accessToken, result.user.uid);
-      saveDrivePermission(result.user.uid);
-      setDriveLoadingState(true, "Menyambungkan kembali ke Google Drive...");
-      return credential.accessToken;
+    let tokenResponse;
+    try {
+      tokenResponse = await requestGoogleDriveAccessToken(window.appState.user);
+    } catch (error) {
+      if (!/interaction_required|login_required|consent_required/i.test(error.message))
+        throw error;
+      const result = await reauthenticateWithPopup(
+        window.appState.user,
+        googleProvider,
+      );
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken)
+        throw new Error("Google belum memberikan akses Drive.");
+      tokenResponse = { access_token: credential.accessToken };
     }
-    throw new Error("Google belum memberikan akses Drive.");
+    saveDriveToken(
+      tokenResponse.access_token,
+      window.appState.user.uid,
+      tokenResponse.expires_in,
+    );
+    saveDrivePermission(window.appState.user.uid);
+    setDriveLoadingState(true, "Menyambungkan kembali ke Google Drive...");
+    return tokenResponse.access_token;
   } catch (error) {
     throw new Error(error?.message || "Penyegaran akses Google Drive gagal.");
   }
+}
+
+let googleIdentityServicesPromise = null;
+
+function loadGoogleIdentityServices() {
+  if (window.google?.accounts?.oauth2)
+    return Promise.resolve(window.google.accounts.oauth2);
+  if (googleIdentityServicesPromise) return googleIdentityServicesPromise;
+
+  googleIdentityServicesPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      const oauth = window.google?.accounts?.oauth2;
+      if (oauth) resolve(oauth);
+      else {
+        googleIdentityServicesPromise = null;
+        reject(new Error("Google Identity Services tidak tersedia."));
+      }
+    };
+    script.onerror = () => {
+      googleIdentityServicesPromise = null;
+      reject(new Error("Google Identity Services gagal dimuat."));
+    };
+    document.head.appendChild(script);
+  });
+  return googleIdentityServicesPromise;
+}
+
+async function requestGoogleDriveAccessToken(user) {
+  const oauth = await loadGoogleIdentityServices();
+  return new Promise((resolve, reject) => {
+    const tokenClient = oauth.initTokenClient({
+      client_id: GOOGLE_DRIVE_OAUTH_CLIENT_ID,
+      scope: "https://www.googleapis.com/auth/drive",
+      login_hint: user?.email || "",
+      callback: (response) => {
+        if (response.error) {
+          if (/origin_mismatch|origin_not_allowed|invalid_client/i.test(response.error)) {
+            reject(
+              new Error(
+                `Alamat aplikasi ${window.location.origin} belum diizinkan pada OAuth Google. Tambahkan alamat ini ke Authorized JavaScript origins di Google Cloud Console.`,
+              ),
+            );
+            return;
+          }
+          reject(
+            new Error(
+              response.error_description ||
+                `Google Drive meminta interaksi tambahan (${response.error}).`,
+            ),
+          );
+          return;
+        }
+        if (!response.access_token) {
+          reject(new Error("Google tidak mengembalikan token akses Drive."));
+          return;
+        }
+        resolve(response);
+      },
+      error_callback: (error) => {
+        reject(
+          new Error(
+            error?.type === "popup_failed_to_open"
+              ? "Popup Google terhalang. Izinkan popup untuk situs ini lalu coba lagi."
+              : error?.message ||
+                `Jendela token Google gagal dibuka (${error?.type || "unknown"}).`,
+          ),
+        );
+      },
+    });
+    try {
+      tokenClient.requestAccessToken({ prompt: "" });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+if (
+  document.getElementById("sppSupplierRows") ||
+  document.getElementById("driveStorageStatus")
+) {
+  loadGoogleIdentityServices().catch((error) =>
+    console.warn("Google Identity Services belum siap:", error),
+  );
 }
 
 function setDriveLoadingState(
@@ -653,7 +1018,7 @@ function readDriveToken(userId) {
     if (
       !saved ||
       saved.userId !== userId ||
-      saved.scopeVersion !== 4 ||
+      saved.scopeVersion !== 5 ||
       saved.expiresAt <= Date.now()
     ) {
       if (saved?.expiresAt <= Date.now()) {
@@ -668,16 +1033,21 @@ function readDriveToken(userId) {
   }
 }
 
-function saveDriveToken(accessToken, userId) {
+function saveDriveToken(accessToken, userId, expiresInSeconds) {
   window.appState.driveAccessToken = accessToken;
+  const reportedExpiry = Number(expiresInSeconds);
+  const cacheExpirySeconds = Number.isFinite(reportedExpiry)
+    ? Math.max(60, Math.min(reportedExpiry, 50 * 60))
+    : 50 * 60;
+  const expiresAt = Date.now() + cacheExpirySeconds * 1000;
   try {
     sessionStorage.setItem(
       "mbgDriveSession",
       JSON.stringify({
         accessToken,
         userId,
-        scopeVersion: 4,
-        expiresAt: Date.now() + 50 * 60 * 1000,
+        scopeVersion: 5,
+        expiresAt,
       }),
     );
     localStorage.setItem(
@@ -685,8 +1055,8 @@ function saveDriveToken(accessToken, userId) {
       JSON.stringify({
         accessToken,
         userId,
-        scopeVersion: 4,
-        expiresAt: Date.now() + 50 * 60 * 1000,
+        scopeVersion: 5,
+        expiresAt,
       }),
     );
   } catch {}
@@ -707,6 +1077,7 @@ function clearDriveToken() {
 }
 
 async function loadDriveQuota(accessToken) {
+  accessToken = await authorizeGoogleDrive();
   const response = await fetch(
     "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress),storageQuota",
     {
@@ -753,7 +1124,8 @@ function getDriveCategory(file) {
 }
 
 async function loadDriveFiles(accessToken = window.appState.driveAccessToken) {
-  if (!accessToken) return;
+  if (!window.appState.user) return;
+  accessToken = await authorizeGoogleDrive();
   window.appState.driveLoaded = false;
   setDriveLoadingState(true, "Memuat file dari Google Drive...");
   const files = [];
@@ -829,6 +1201,7 @@ window.downloadDriveFile = async function (fileId, button) {
   if (!file) return;
   setButtonLoading(button, true, "Mengambil...");
   try {
+    const accessToken = await authorizeGoogleDrive();
     const exportOptions = {
       "application/vnd.google-apps.document": {
         mimeType: "application/pdf",
@@ -851,7 +1224,7 @@ window.downloadDriveFile = async function (fileId, button) {
       ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(exportOption.mimeType)}`
       : `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
     const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${window.appState.driveAccessToken}` },
+      headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -921,12 +1294,11 @@ window.showDriveFileDetails = async function (fileId) {
     previewImage.classList.add("hidden");
     previewImage.removeAttribute("src");
     try {
+      const accessToken = await authorizeGoogleDrive();
       const response = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`,
         {
-          headers: {
-            Authorization: `Bearer ${window.appState.driveAccessToken}`,
-          },
+          headers: { Authorization: `Bearer ${accessToken}` },
         },
       );
       if (!response.ok) {
@@ -986,12 +1358,13 @@ window.saveDriveFileChanges = async function (event) {
   if (!file) return;
   setButtonLoading(button, true, "Menyimpan...");
   try {
+    const accessToken = await authorizeGoogleDrive();
     const response = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,createdTime,modifiedTime,webViewLink,description,owners(displayName,emailAddress)`,
       {
         method: "PATCH",
         headers: {
-          Authorization: `Bearer ${window.appState.driveAccessToken}`,
+          Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
@@ -1035,12 +1408,13 @@ window.deleteDriveFile = async function (event) {
   const button = event.currentTarget;
   setButtonLoading(button, true, "Menghapus...");
   try {
+    const accessToken = await authorizeGoogleDrive();
     const response = await fetch(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,trashed`,
       {
         method: "PATCH",
         headers: {
-          Authorization: `Bearer ${window.appState.driveAccessToken}`,
+          Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ trashed: true }),
@@ -1055,7 +1429,7 @@ window.deleteDriveFile = async function (event) {
     closeDriveDeleteConfirm();
     await Promise.all([
       loadDriveFiles(),
-      loadDriveQuota(window.appState.driveAccessToken),
+      loadDriveQuota(accessToken),
     ]);
     showToast("File dipindahkan ke Sampah Google Drive", "success");
   } catch (error) {
@@ -1092,8 +1466,7 @@ window.submitUploadDokumen = async function (event) {
   const submitButton = event.submitter;
   setButtonLoading(submitButton, true, "Mengunggah...");
   try {
-    const accessToken =
-      window.appState.driveAccessToken || (await authorizeGoogleDrive());
+    const accessToken = await authorizeGoogleDrive();
     const metadata = {
       name: file.name,
       mimeType: file.type || "application/octet-stream",
@@ -1157,8 +1530,14 @@ function setupFirestoreListeners() {
   window.appState.inventoryLoaded = false;
   window.appState.suppliersLoaded = false;
   window.appState.pmsLoaded = false;
+  window.appState.pmsError = "";
   window.appState.pmDailyHistoryLoaded = false;
+  window.appState.pmDailyHistoryError = "";
+  window.appState.suppliersError = "";
   window.appState.menusLoaded = false;
+  window.appState.purchaseOrders = [];
+  window.appState.purchaseOrdersLoaded = !document.getElementById("menuTableBody");
+  window.appState.purchaseOrdersError = "";
   window.appState.limbahLoaded = false;
   window.appState.sppLettersLoaded = false;
   renderMasterBarangTable();
@@ -1166,11 +1545,17 @@ function setupFirestoreListeners() {
   renderSupplierTable();
   renderPMCards();
   renderMenuTable();
+  renderMenuPMSummary();
   renderLimbahTable();
   renderAdminPwaDashboard();
   renderAdminPwaStock();
   renderSppLetters();
-  if (isMasterBarangPage() || document.getElementById("formBarang")) {
+  if (
+    isMasterBarangPage() ||
+    document.getElementById("formBarang") ||
+    document.getElementById("sppFormModal") ||
+    document.getElementById("purchaseOrderModal")
+  ) {
     window.appState.masterBarangLoaded = false;
     window.appState.masterBarangError = "";
     onSnapshot(
@@ -1184,6 +1569,9 @@ function setupFirestoreListeners() {
         window.appState.masterBarangError = "";
         renderMasterBarangTable();
         window.refreshMasterBarangOptions?.();
+        window.refreshMasterBarangSupplierOptions?.();
+        window.refreshSppDatabaseOptions?.();
+        window.refreshPurchaseOrderOptions?.();
       },
       (error) => {
         console.warn("Master barang listener warning:", error);
@@ -1195,6 +1583,9 @@ function setupFirestoreListeners() {
             : "Master barang gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
         renderMasterBarangTable();
         window.refreshMasterBarangOptions?.();
+        window.refreshMasterBarangSupplierOptions?.();
+        window.refreshSppDatabaseOptions?.();
+        window.refreshPurchaseOrderOptions?.();
       },
     );
   }
@@ -1329,7 +1720,11 @@ function setupFirestoreListeners() {
       snapshot.forEach((doc) => items.push({ id: doc.id, ...doc.data() }));
       window.appState.suppliers = items;
       window.appState.suppliersLoaded = true;
+      window.appState.suppliersError = "";
       window.refreshSppDatabaseOptions?.();
+      window.refreshMasterBarangSupplierOptions?.();
+      window.refreshPurchaseOrderOptions?.();
+      renderMasterBarangTable();
       renderSupplierTable();
       updateDashboardMetrics();
     },
@@ -1337,7 +1732,14 @@ function setupFirestoreListeners() {
       console.warn("Supplier Firestore listener warning:", err);
       window.appState.suppliers = [];
       window.appState.suppliersLoaded = true;
+      window.appState.suppliersError =
+        err.code === "permission-denied"
+          ? "Akses supplier ditolak. Periksa aturan Firestore suppliers."
+          : "Data supplier gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
       window.refreshSppDatabaseOptions?.();
+      window.refreshMasterBarangSupplierOptions?.();
+      window.refreshPurchaseOrderOptions?.();
+      renderMasterBarangTable();
       renderSupplierTable();
       updateDashboardMetrics();
     },
@@ -1384,6 +1786,32 @@ function setupFirestoreListeners() {
     },
   );
 
+  if (document.getElementById("menuTableBody")) {
+    onSnapshot(
+      collection(db, "purchase_orders"),
+      (snapshot) => {
+        window.appState.purchaseOrders = snapshot.docs.map((orderDoc) => ({
+          id: orderDoc.id,
+          ...orderDoc.data(),
+        }));
+        window.appState.purchaseOrdersLoaded = true;
+        window.appState.purchaseOrdersError = "";
+        renderMenuTable();
+      },
+      (error) => {
+        console.warn("Purchase order listener warning:", error);
+        window.appState.purchaseOrders = [];
+        window.appState.purchaseOrdersLoaded = true;
+        window.appState.purchaseOrdersError =
+          error.code === "permission-denied"
+            ? "Akses rincian PO ditolak. Periksa aturan Firestore purchase_orders."
+            : "Rincian PO gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
+        renderMenuTable();
+        showToast(window.appState.purchaseOrdersError, "error");
+      },
+    );
+  }
+
   onSnapshot(
     collection(db, "limbah"),
     (snapshot) => {
@@ -1406,11 +1834,16 @@ function setupFirestoreListeners() {
   onSnapshot(
     collection(db, "payment_letters"),
     (snapshot) => {
-      window.appState.sppLetters = snapshot.docs.map((letterDoc) => ({
-        id: letterDoc.id,
-        ...letterDoc.data(),
-      }));
+      window.appState.sppLetters = snapshot.docs
+        .filter(
+          (letterDoc) => !letterDoc.id.startsWith("__spp_sequence_"),
+        )
+        .map((letterDoc) => ({
+          id: letterDoc.id,
+          ...letterDoc.data(),
+        }));
       window.appState.sppLettersLoaded = true;
+      window.updateSppLetterNumberPreview?.();
       renderSppLetters();
     },
     (error) => {
@@ -1428,14 +1861,28 @@ function setupFirestoreListeners() {
       snapshot.forEach((doc) => items.push({ id: doc.id, ...doc.data() }));
       window.appState.pms = items;
       window.appState.pmsLoaded = true;
+      window.appState.pmsError = "";
       renderPMCards();
+      updateActivePmBastCount();
       updateDashboardMetrics();
+      renderMenuPMSummary();
+      renderAdminPwaDashboard();
+      window.updatePurchaseOrderPMValues?.();
     },
-    () => {
+    (error) => {
+      console.warn("PM Firestore listener warning:", error);
       window.appState.pms = [];
       window.appState.pmsLoaded = true;
+      window.appState.pmsError =
+        error.code === "permission-denied"
+          ? "Akses data PM ditolak. Periksa aturan Firestore pms."
+          : "Data PM gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
       renderPMCards();
+      updateActivePmBastCount();
       updateDashboardMetrics();
+      renderMenuPMSummary();
+      renderAdminPwaDashboard();
+      window.updatePurchaseOrderPMValues?.();
     },
   );
 
@@ -1447,13 +1894,22 @@ function setupFirestoreListeners() {
         ...item.data(),
       }));
       window.appState.pmDailyHistoryLoaded = true;
+      window.appState.pmDailyHistoryError = "";
       renderPMHistory();
+      renderMenuPMSummary();
+      window.updatePurchaseOrderPMValues?.();
     },
     (error) => {
       console.warn("PM daily history listener warning:", error);
       window.appState.pmDailyHistory = [];
       window.appState.pmDailyHistoryLoaded = true;
+      window.appState.pmDailyHistoryError =
+        error.code === "permission-denied"
+          ? "Akses rekap PM ditolak. Periksa aturan Firestore pm_daily_history."
+          : "Rekap PM gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
       renderPMHistory(error);
+      renderMenuPMSummary();
+      window.updatePurchaseOrderPMValues?.();
     },
   );
 }
@@ -1626,7 +2082,7 @@ auth.onAuthStateChanged((user) => {
       if (
         !access ||
         access.active !== true ||
-        ![USER_ROLES.SUPER_ADMIN, USER_ROLES.LOGISTICS].includes(access.role)
+        !Object.values(USER_ROLES).includes(access.role)
       ) {
         clearDriveToken();
         window.appState.access = null;
@@ -1651,9 +2107,7 @@ auth.onAuthStateChanged((user) => {
                 if (
                   !accountDoc.exists() ||
                   accountDoc.data().active !== true ||
-                  ![USER_ROLES.SUPER_ADMIN, USER_ROLES.LOGISTICS].includes(
-                    accountDoc.data().role,
-                  )
+                  !Object.values(USER_ROLES).includes(accountDoc.data().role)
                 ) {
                   accessDeniedNotice = true;
                   clearDriveToken();
@@ -1665,6 +2119,7 @@ auth.onAuthStateChanged((user) => {
                   email: normalizeAccountEmail(user.email),
                   ...accountDoc.data(),
                 };
+                renderAuthHeader();
                 updateRoleNavigation();
                 if (!canUseCurrentPage(window.appState.access.role))
                   renderAccessGate({
@@ -1733,15 +2188,14 @@ window.handleLoginClick = async function () {
     setDriveLoadingState(true, "Menyambungkan akun Google dan Drive...");
     const currentUser = auth.currentUser;
     const result = currentUser
-      ? await reauthenticateWithPopup(currentUser, googleProvider)
+      ? null
       : await signInWithPopup(auth, googleProvider);
-    const accountAccess = await getAccountAccess(result.user.email);
+    const user = currentUser || result.user;
+    const accountAccess = await getAccountAccess(user.email);
     if (
       !accountAccess ||
       accountAccess.active !== true ||
-      ![USER_ROLES.SUPER_ADMIN, USER_ROLES.LOGISTICS].includes(
-        accountAccess.role,
-      )
+      !Object.values(USER_ROLES).includes(accountAccess.role)
     ) {
       clearDriveToken();
       accessDeniedNotice = true;
@@ -1750,14 +2204,21 @@ window.handleLoginClick = async function () {
       showToast("Akun ini belum mendapat akses. Hubungi Super Admin.", "error");
       return;
     }
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (credential?.accessToken) {
-      saveDriveToken(credential.accessToken, result.user.uid);
-      saveDrivePermission(result.user.uid);
+    const credential = result
+      ? GoogleAuthProvider.credentialFromResult(result)
+      : null;
+    let accessToken = credential?.accessToken || "";
+    if (accessToken) {
+      saveDriveToken(accessToken, user.uid);
+      saveDrivePermission(user.uid);
+    } else if (currentUser) {
+      accessToken = await authorizeGoogleDrive();
+    }
+    if (accessToken) {
       renderAuthHeader();
       renderGoogleDriveInfo();
       if (document.getElementById("driveStorageStatus")) {
-        refreshDriveConnection(credential.accessToken).catch(showDriveApiError);
+        refreshDriveConnection(accessToken).catch(showDriveApiError);
       } else {
         window.appState.driveLoaded = true;
       }
@@ -1786,6 +2247,16 @@ window.handleLogoutClick = async function () {
   showToast("Anda telah keluar dari akun", "info");
 };
 
+document.addEventListener("click", (event) => {
+  const loginButton =
+    event.target instanceof Element
+      ? event.target.closest('[data-action="google-login"]')
+      : null;
+  if (!loginButton) return;
+  event.preventDefault();
+  window.handleLoginClick();
+});
+
 function renderAuthHeader() {
   const container = document.getElementById("authContainer");
   if (!container) return;
@@ -1798,7 +2269,7 @@ function renderAuthHeader() {
         <div class="hidden sm:block text-left text-xs">
           <p class="font-bold text-slate-800 leading-tight">${user.displayName || "Pengguna"}</p>
           <p class="text-[10px] text-slate-400">${user.email || ""}</p>
-          <p class="text-[10px] font-semibold text-sky-700">${window.appState.access?.role === USER_ROLES.SUPER_ADMIN ? "Super Admin" : "Admin Logistik"}</p>
+          <p class="text-[10px] font-semibold text-sky-700">${escapeHtml(getRoleLabel())}</p>
         </div>
         <button onclick="handleLogoutClick()" class="p-2 text-slate-400 hover:text-red-600 rounded-xl transition-colors">
           <i class="fa-solid fa-right-from-bracket"></i>
@@ -1807,7 +2278,7 @@ function renderAuthHeader() {
     `;
   } else {
     container.innerHTML = `
-      <button onclick="handleLoginClick()" class="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs rounded-xl shadow-md transition-all">
+      <button data-action="google-login" type="button" class="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs rounded-xl shadow-md transition-all">
         <i class="fa-brands fa-google text-xs"></i>
         <span>Login Google</span>
       </button>
@@ -1900,10 +2371,13 @@ function updateDashboardMetrics() {
   const totalPenerimaManfaat = window.appState.pms
     .filter((pm) => (pm.status || "Aktif") === "Aktif")
     .reduce((total, pm) => total + getPMTotal(pm), 0);
+  const totalPorsiSampel = window.appState.pms
+    .filter((pm) => (pm.status || "Aktif") === "Aktif")
+    .reduce((total, pm) => total + getPorsiSampelPM(pm), 0);
   document.getElementById("statTotalPM").innerText =
     totalPenerimaManfaat.toLocaleString("id-ID");
   document.getElementById("statInsentifMitra").innerText =
-    `Insentif Mitra: Rp ${(totalPenerimaManfaat * 2000).toLocaleString("id-ID")}`;
+    `Insentif Mitra: Rp ${((totalPenerimaManfaat + totalPorsiSampel) * 2000).toLocaleString("id-ID")}`;
   document.getElementById("statTotalDokumen").innerText =
     window.appState.dokumen.length;
 
@@ -1968,17 +2442,15 @@ window.renderPaguDashboard = function () {
       const month = Number(rawDate.slice(5, 7)) - 1;
       if (month < 0 || month > 11) return;
       if (pm.jenis === "SD") {
-        monthly[month].big +=
-          Number(pm.kelas46 || 0) + Number(pm.guruTendik || 0);
+        monthly[month].big += getPorsiBesarPM(pm);
         monthly[month].small += Number(pm.kelas13 || 0);
       } else if (pm.jenis === "B3") {
-        monthly[month].big += Number(pm.bumil || 0) + Number(pm.busui || 0);
+        monthly[month].big += getPorsiBesarPM(pm);
         monthly[month].small += Number(pm.balita || 0);
       } else if (["SMP", "SMA"].includes(pm.jenis)) {
-        monthly[month].big +=
-          Number(pm.target || 0) + Number(pm.guruTendik || 0);
+        monthly[month].big += getPorsiBesarPM(pm);
       } else if (pm.jenis === "TK") {
-        monthly[month].big += Number(pm.guruTendik || 0);
+        monthly[month].big += getPorsiBesarPM(pm);
         monthly[month].small += Number(pm.target || 0);
       }
     });
@@ -2195,6 +2667,10 @@ function renderBarangTable() {
     ? window.appState.barangOperasionalLoaded
     : window.appState.barangLoaded;
   const deleteType = isOperationalPage() ? "operasional" : "barang";
+  const readOnly = window.appState.access?.role === USER_ROLES.NUTRITIONIST;
+  const accountant = window.appState.access?.role === USER_ROLES.ACCOUNTANT;
+  const addButton = document.querySelector('button[onclick="openModalBarang()"]');
+  if (addButton) addButton.classList.toggle("hidden", readOnly);
   if (!currentItemsLoaded) {
     tbody.innerHTML = `<tr><td colspan="8" class="px-5 py-10 text-center"><span class="inline-flex items-center gap-2 rounded-xl bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-700"><i class="fa-solid fa-spinner fa-spin"></i>Memuat data barang dari Firebase...</span></td></tr>`;
     if (pagination) pagination.innerHTML = "";
@@ -2294,12 +2770,13 @@ function renderBarangTable() {
             <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${item.statusSuperAdmin === "ACC" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}">${item.statusSuperAdmin || "Pending"}</span>
           </td>
           <td class="py-3 px-5 text-right space-x-1">
-            <button onclick="editBarang('${item.id}')" class="p-2 text-sky-600 hover:bg-sky-50 rounded-lg transition-colors" title="Edit Data">
+            ${accountant ? `<button onclick="openDetailBarang('${item.id}')" class="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Lihat atau setujui status pengelola"><i class="fa-solid fa-circle-check"></i></button>` : ""}
+            ${readOnly ? "" : `<button onclick="editBarang('${item.id}')" class="p-2 text-sky-600 hover:bg-sky-50 rounded-lg transition-colors" title="Edit Data">
               <i class="fa-solid fa-pen-to-square"></i>
             </button>
             <button onclick="promptDelete('${deleteType}', '${item.id}', '${item.nama || item.name}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Hapus Data">
               <i class="fa-solid fa-trash-can"></i>
-            </button>
+            </button>`}
           </td>
         </tr>
       `;
@@ -2485,6 +2962,7 @@ window.setAdminArrivalType = function (type) {
 function renderAdminArrivalPage() {
   const list = document.getElementById("adminArrivalList");
   if (!list) return;
+  const canRecord = canEditOperationalData();
   const count = document.getElementById("adminArrivalCount");
   const type = getAdminArrivalType();
   const typeLabel = type === "operasional" ? "operasional" : "bahan baku";
@@ -2564,9 +3042,9 @@ function renderAdminArrivalPage() {
             })
           : "Belum ada penerimaan tercatat";
       const latestDetail = latest
-        ? `<p class="mt-1 text-[11px] text-slate-500">Terakhir: ${Number(latest.quantity || 0).toLocaleString("id-ID")} ${escapeHtml(item.satuan || "")} Â· ${escapeHtml(latestLabel)}</p>${latest.photoId ? `<button type="button" onclick="viewAdminArrivalPhoto('${escapeHtml(latest.photoId)}')" class="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700"><i class="fa-regular fa-image"></i>Lihat foto terakhir</button>` : ""}`
+        ? `<p class="mt-1 text-[11px] text-slate-500">Terakhir: ${Number(latest.quantity || 0).toLocaleString("id-ID")} ${escapeHtml(item.satuan || "")} | ${escapeHtml(latestLabel)}</p>${latest.photoId ? `<button type="button" onclick="viewAdminArrivalPhoto('${escapeHtml(latest.photoId)}')" class="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700"><i class="fa-regular fa-image"></i>Lihat foto terakhir</button>` : ""}`
         : `<p class="mt-1 text-[11px] text-slate-500">${escapeHtml(latestLabel)}</p>`;
-      return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div class="flex items-start justify-between gap-3"><div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><h3 class="font-bold text-slate-800">${escapeHtml(item.nama || item.name || "Barang")}</h3><span class="rounded-full bg-amber-100 px-2 py-1 text-[9px] font-bold text-amber-700">Pending</span></div><p class="mt-1 text-xs text-slate-500">${escapeHtml(item.tipe || "Utama")} Â· ${escapeHtml(item.satuan || "unit")}</p><p class="mt-3 text-sm font-bold text-slate-700">Total datang: ${getItemReceivedQuantity(item).toLocaleString("id-ID")} ${escapeHtml(item.satuan || "")}</p>${latestDetail}</div><i class="fa-solid fa-boxes-stacked mt-1 text-xl text-sky-600"></i></div><button type="button" onclick="openAdminArrival('${itemId}')" class="mt-4 w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-camera mr-2"></i>Catat barang datang</button></article>`;
+      return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div class="flex items-start justify-between gap-3"><div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><h3 class="font-bold text-slate-800">${escapeHtml(item.nama || item.name || "Barang")}</h3><span class="rounded-full bg-amber-100 px-2 py-1 text-[9px] font-bold text-amber-700">Pending</span></div><p class="mt-1 text-xs text-slate-500">${escapeHtml(item.tipe || "Utama")} | ${escapeHtml(item.satuan || "unit")}</p><p class="mt-3 text-sm font-bold text-slate-700">Total datang: ${getItemReceivedQuantity(item).toLocaleString("id-ID")} ${escapeHtml(item.satuan || "")}</p>${latestDetail}</div><i class="fa-solid fa-boxes-stacked mt-1 text-xl text-sky-600"></i></div>${canRecord ? `<button type="button" onclick="openAdminArrival('${itemId}')" class="mt-4 w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-camera mr-2"></i>Catat barang datang</button>` : ""}</article>`;
     })
     .join("");
   const hasMore = visibleItems.length < filteredItems.length;
@@ -2580,6 +3058,8 @@ window.showAdminPwaTab = function (tab) {
     arrival: "adminArrivalPanel",
     stock: "adminStockPanel",
     profile: "adminProfilePanel",
+    waste: "adminWastePanel",
+    master: "adminMasterPanel",
   };
   if (!panels[tab]) return;
   const currentTab = Object.keys(panels).find(
@@ -2628,7 +3108,9 @@ window.showAdminPwaTab = function (tab) {
     dashboard: ["Dashboard Admin", "Ringkasan logistik MBG"],
     arrival: ["Penerimaan Barang", "Foto dan catatan barang datang"],
     stock: ["Stok Barang", "Pantau barang yang sudah diterima"],
-    profile: ["Profil", "Akun Admin Logistik"],
+    profile: ["Profil", `Akun ${getRoleLabel()}`],
+    waste: ["Limbah", "Catat dan lihat data limbah"],
+    master: ["Master Barang", "Kelola katalog barang"],
   }[tab];
   const title = document.getElementById("adminPwaPageTitle");
   const subtitle = document.getElementById("adminPwaPageSubtitle");
@@ -2646,6 +3128,35 @@ window.showAdminPwaTab = function (tab) {
 
 function renderAdminPwaDashboard() {
   if (!document.getElementById("adminDashboardPanel")) return;
+  const activePms = (window.appState.pms || []).filter(
+    (pm) => (pm.status || "Aktif") === "Aktif",
+  );
+  const bigPortions = activePms.reduce(
+    (total, pm) => total + getPorsiBesarPM(pm),
+    0,
+  );
+  const smallPortions = activePms.reduce((total, pm) => {
+    if (pm.jenis === "SD") return total + Number(pm.kelas13 || 0);
+    if (pm.jenis === "B3") return total + Number(pm.balita || 0);
+    if (pm.jenis === "TK") return total + Number(pm.target || 0);
+    return total;
+  }, 0);
+  const samplePortions = activePms.reduce(
+    (total, pm) => total + getPorsiSampelPM(pm),
+    0,
+  );
+  [
+    ["adminDashBigPortions", bigPortions],
+    ["adminDashSmallPortions", smallPortions],
+    ["adminDashSamplePortions", samplePortions],
+  ].forEach(([id, value]) => {
+    const element = document.getElementById(id);
+    if (element) {
+      element.textContent = window.appState.pmsLoaded
+        ? Number(value).toLocaleString("id-ID")
+        : "…";
+    }
+  });
   const fields = [
     "adminDashTotalBarang",
     "adminDashPending",
@@ -2814,6 +3325,7 @@ window.renderAdminPwaStock = function () {
 };
 
 window.openAdminPwaAddStockItem = function () {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   document.querySelector("#adminPwaAddStockModal form")?.reset();
   const openingDate = document.getElementById("adminPwaNewItemDate");
   if (openingDate) openingDate.value = getLocalDateString();
@@ -2823,6 +3335,7 @@ window.openAdminPwaAddStockItem = function () {
 };
 
 window.submitAdminPwaAddStockItem = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   event.preventDefault();
   const button = document.getElementById("adminPwaAddStockSaveButton");
   const name = document.getElementById("adminPwaNewItemName").value.trim();
@@ -2895,9 +3408,7 @@ function renderAdminPwaProfile() {
   if (email) email.textContent = user?.email || "Belum login";
   if (role)
     role.textContent =
-      window.appState.access?.role === USER_ROLES.SUPER_ADMIN
-        ? "Super Admin"
-        : "Admin Logistik";
+      getRoleLabel();
 }
 
 function observeAdminArrivalSentinel() {
@@ -2927,7 +3438,7 @@ function formatDateID(value) {
     : date.toLocaleDateString("id-ID", { dateStyle: "medium" });
 }
 
-async function compressArrivalPhoto(file) {
+async function compressArrivalPhoto(file, options = {}) {
   let bitmap;
   try {
     bitmap = await createImageBitmap(file);
@@ -2936,7 +3447,11 @@ async function compressArrivalPhoto(file) {
       "Foto tidak dapat dibaca. Pilih gambar JPG, PNG, atau WebP.",
     );
   }
-  const maxDimension = 1280;
+  const maxDimension = Number(options.maxDimension) || 1280;
+  const maxBytes = Number(options.maxBytes) || 360 * 1024;
+  const minQuality = Number.isFinite(options.minQuality)
+    ? options.minQuality
+    : 0.36;
   const scale = Math.min(
     1,
     maxDimension / Math.max(bitmap.width, bitmap.height),
@@ -2952,13 +3467,13 @@ async function compressArrivalPhoto(file) {
   let blob = await new Promise((resolve) =>
     canvas.toBlob(resolve, "image/jpeg", quality),
   );
-  while (blob && blob.size > 360 * 1024 && quality > 0.38) {
-    quality -= 0.08;
+  while (blob && blob.size > maxBytes && quality > minQuality) {
+    quality = Math.max(minQuality, quality - 0.08);
     blob = await new Promise((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", quality),
     );
   }
-  if (!blob || blob.size > 360 * 1024)
+  if (!blob || blob.size > maxBytes)
     throw new Error(
       "Foto masih terlalu besar setelah dikompres. Ambil foto dengan resolusi lebih rendah.",
     );
@@ -2979,6 +3494,7 @@ async function compressArrivalPhoto(file) {
 window.renderAdminArrivalPage = renderAdminArrivalPage;
 
 window.openAdminArrival = function (itemId) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mencatat penerimaan barang", "error");
   const itemType = getAdminArrivalType();
   const item = getAdminArrivalItems(itemType).find(
     (entry) => String(entry.id) === String(itemId),
@@ -3014,8 +3530,6 @@ window.openAdminArrival = function (itemId) {
   document.getElementById("adminArrivalItemType").value = itemType;
   document.getElementById("adminArrivalItemName").textContent =
     item.nama || item.name || "Barang";
-  document.getElementById("adminArrivalItemNeed").textContent =
-    `Jumlah kebutuhan: ${Number(item.kebutuhan || 0).toLocaleString("id-ID")} ${item.satuan || "unit"}`;
   document.getElementById("adminArrivalUnit").textContent =
     item.satuan || "unit";
   const now = new Date();
@@ -3067,6 +3581,7 @@ window.closeAdminArrivalPhotoView = function () {
 };
 
 window.submitAdminArrival = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mencatat penerimaan barang", "error");
   event.preventDefault();
   const itemId = document.getElementById("adminArrivalItemId").value;
   const itemType = document.getElementById("adminArrivalItemType").value;
@@ -3328,12 +3843,18 @@ window.closeStockModal = function (modalId) {
 };
 
 function getSppHeaderSettings() {
-  if (window.appState?.kitchenSettings) return window.appState.kitchenSettings;
+  let cachedSettings = {};
   try {
-    return JSON.parse(localStorage.getItem("mbgKitchenSettings") || "{}");
+    cachedSettings = JSON.parse(localStorage.getItem("mbgKitchenSettings") || "{}");
   } catch {
-    return {};
+    cachedSettings = {};
   }
+  const liveSettings = window.appState?.kitchenSettings || {};
+  const settings = { ...cachedSettings, ...liveSettings };
+  ["sppPicSignatureDataUrl", "sppAccountantSignatureDataUrl", "sppHeadSignatureDataUrl"].forEach((key) => {
+    if (!settings[key]) settings[key] = cachedSettings[key] || "";
+  });
+  return settings;
 }
 
 function renderSidebarBrandLogo() {
@@ -3498,12 +4019,21 @@ function renderSppLetters(loadError = null) {
     return;
   }
   if (!letters.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-slate-400">Belum ada surat permintaan pembayaran yang disimpan.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-slate-400">Belum ada surat yang disimpan.</td></tr>`;
     return;
   }
   tbody.innerHTML = letters
     .map((letter) => {
       const letterId = encodeURIComponent(String(letter.id));
+      if (letter.type === "salary_receipt") {
+        const amount = Number(letter.amount || 0);
+        return `<tr class="border-t border-slate-100 hover:bg-slate-50"><td class="whitespace-nowrap px-5 py-3.5">${escapeHtml(formatLetterDate(letter.date || "-"))}</td><td class="px-5 py-3.5 font-semibold text-slate-700">${escapeHtml(letter.number || "-")}</td><td class="max-w-xs px-5 py-3.5"><span class="line-clamp-2">Kuitansi Gaji · ${escapeHtml(letter.recipientName || "")}</span></td><td class="whitespace-nowrap px-5 py-3.5 text-right font-bold text-slate-700">${formatRupiah(amount)}</td><td class="px-5 py-3.5">${escapeHtml(letter.createdByName || letter.createdByEmail || "-")}</td><td class="whitespace-nowrap px-5 py-3.5 text-right"><button type="button" onclick="openSavedOutgoingLetter(decodeURIComponent('${letterId}'))" class="rounded-lg bg-sky-50 px-2.5 py-2 font-semibold text-sky-700" title="Buka kuitansi"><i class="fa-regular fa-eye"></i></button><button type="button" onclick="deleteSavedOutgoingLetter(decodeURIComponent('${letterId}'))" class="ml-1 rounded-lg bg-rose-50 px-2.5 py-2 font-semibold text-rose-600" title="Hapus kuitansi"><i class="fa-solid fa-trash-can"></i></button></td></tr>`;
+      }
+      if (letter.type === "surat_keluar" || letter.type === "bast_ompreng") {
+        const typeLabel = letter.type === "bast_ompreng" ? "Berita Acara Penerimaan Paket Makanan" : "Surat Keluar";
+        const subject = letter.type === "bast_ompreng" ? `BAST Ompreng MBG${letter.quantity ? ` · ${letter.quantity} ${letter.unit || "buah"}` : ""}` : (letter.subject || "Surat Keluar");
+        return `<tr class="border-t border-slate-100 hover:bg-slate-50"><td class="whitespace-nowrap px-5 py-3.5">${escapeHtml(formatLetterDate(letter.date || "-"))}</td><td class="px-5 py-3.5 font-semibold text-slate-700">${escapeHtml(letter.number || "-")}</td><td class="max-w-xs px-5 py-3.5"><span title="${escapeHtml(typeLabel)}" class="line-clamp-2">${escapeHtml(subject)}</span></td><td class="whitespace-nowrap px-5 py-3.5 text-right text-slate-500">—</td><td class="px-5 py-3.5">${escapeHtml(letter.createdByName || letter.createdByEmail || "-")}</td><td class="whitespace-nowrap px-5 py-3.5 text-right"><button type="button" onclick="openSavedOutgoingLetter(decodeURIComponent('${letterId}'))" class="rounded-lg bg-sky-50 px-2.5 py-2 font-semibold text-sky-700" title="Buka surat"><i class="fa-regular fa-eye"></i></button><button type="button" onclick="deleteSavedOutgoingLetter(decodeURIComponent('${letterId}'))" class="ml-1 rounded-lg bg-rose-50 px-2.5 py-2 font-semibold text-rose-600" title="Hapus surat"><i class="fa-solid fa-trash-can"></i></button></td></tr>`;
+      }
       const total = Number(
         letter.total ??
           (letter.suppliers || []).reduce(
@@ -3517,12 +4047,17 @@ function renderSppLetters(loadError = null) {
     .join("");
 }
 
-window.openSavedSppLetter = function (letterId) {
+window.openSavedSppLetter = async function (letterId) {
   const letter = (window.appState.sppLetters || []).find(
     (entry) => String(entry.id) === String(letterId),
   );
   if (!letter) return showToast("Surat tidak ditemukan", "error");
-  showSppPreview(letter);
+  try {
+    const attachments = await loadSppAttachmentsFromDrive(letter.attachments);
+    showSppPreview({ ...letter, attachments });
+  } catch (error) {
+    showToast(error.message || "Lampiran Google Drive gagal dimuat", "error");
+  }
 };
 
 window.deleteSavedSppLetter = async function (letterId) {
@@ -3533,6 +4068,414 @@ window.deleteSavedSppLetter = async function (letterId) {
     return;
   try {
     await deleteDoc(doc(db, "payment_letters", String(letterId)));
+    showToast("Surat berhasil dihapus", "success");
+  } catch (error) {
+    showToast(error.message || "Surat gagal dihapus", "error");
+  }
+};
+
+function buildOutgoingLetterHtml(letter, isSample = false) {
+  const settings = letter.header || getSppHeaderSettings();
+  const safe = (value) => escapeHtml(String(value ?? "").trim());
+  const foundation = safe(settings.foundationName || "Nama Yayasan");
+  const kitchen = safe(settings.kitchenName || "Nama SPPG / Dapur");
+  const address = safe(settings.kitchenAddress || "Alamat SPPG");
+  const phone = safe(letter.senderPhone || settings.kitchenPhone || "________________");
+  const leftLogo = settings.leftLogoDataUrl || settings.foundationLogoDataUrl || "";
+  const rightLogo = settings.rightLogoDataUrl || "";
+  const logo = (url, alt, extra = "") => typeof url === "string" && url.startsWith("data:image/") ? `<img class="logo ${extra}" src="${safe(url)}" alt="${alt}">` : "";
+  const signature = (url, alt) => typeof url === "string" && (url.startsWith("data:image/") || /^https:\/\//i.test(url)) ? `<img class="bast-signature-image" src="${safe(url)}" alt="${safe(alt)}">` : "";
+  const isBast = letter.type === "bast_ompreng";
+  const isPmBast = Boolean(letter.pmBast);
+  const title = isBast ? "BERITA ACARA PENERIMAAN PAKET MAKANAN PROGRAM MAKAN BERGIZI" : (letter.subject || "SURAT KELUAR");
+  const dateLabel = safe(formatLetterDate(letter.date));
+  const quantity = Number(letter.quantity || 0);
+  const recipientName = letter.recipientName || letter.to || "";
+  const receivedFrom = letter.from || settings.kitchenName || kitchen;
+  const contact = safe(letter.recipientPhone || "");
+  const driver = safe(letter.driver || "________________________");
+  const driverPhone = safe(letter.driverPhone || "________________");
+  const plate = safe(letter.platNomor || "________________");
+  const displayNumber = letter.autoPm ? `${safe(letter.number)}-${Number(letter.pmIndex || 1).toString().padStart(2, "0")}` : safe(letter.number || "");
+  const description = safe(letter.description).replace(/\r?\n/g, "<br>");
+  if (isBast) {
+    const emblem = new URL("./assets/surat/bast-emblem.png", location.href).href;
+    const sender = safe(letter.driver || "________________________");
+    const senderPhone = safe(letter.driverPhone || "________________");
+    const receiver = safe(recipientName || "________________________");
+    const receiverPhone = safe(letter.recipientPhone || "________________");
+    const headName = safe(letter.acknowledger || settings.sppHeadName || "________________________");
+    const headTitle = safe(letter.acknowledgerTitle || "KA SPPG");
+    const block = (returning = false) => {
+      const from = returning ? receiver : sender;
+      const to = returning ? sender : receiver;
+      const fromPhone = returning ? receiverPhone : senderPhone;
+      const toPhone = returning ? senderPhone : receiverPhone;
+      const action = returning
+        ? "telah diserahkan kembali alat makan sejumlah :"
+        : "telah diterima paket makanan sejumlah :";
+      return `<section class="bast-copy"><header class="bast-copy-heading"><img src="${safe(emblem)}" alt="Lambang Badan Gizi Nasional"><h1>BERITA ACARA PENERIMAAN PAKET MAKANAN PROGRAM MAKAN BERGIZI</h1><span></span></header><p class="bast-copy-body">Pada Hari <b>${safe(letter.dayName || "________")}</b> Tanggal <b>${dateLabel}</b> jam <u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</u> ${action} <u>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</u> Paket Makanan Bergizi dari Satuan Pelayanan Pemenuhan Gizi (SPPG) <b>${kitchen}</b>, ${address}.</p><div class="bast-signature-layout"><div class="bast-person"><div>Yang menyerahkan <span>:</span> <b>${from}</b></div><div>Nomor Telpon <span>:</span> <b>${fromPhone}</b></div><div class="bast-blank-signature">(________________________)</div></div><div class="bast-person bast-receiver"><div>Diterima oleh <span>:</span> <b>${to}</b></div><div>Nomor Telpon <span>:</span> <b>${toPhone}</b></div><div class="bast-blank-signature">(________________________)</div></div><div class="bast-signature-head">Mengetahui:<div class="bast-head-space">${signature(settings.sppHeadSignatureDataUrl, "Tanda tangan Kepala SPPG")}</div><b><u>${headName}</u></b><div>${headTitle} ${kitchen}</div></div></div></section>`;
+    };
+    return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}html,body{margin:0;padding:0;color:#111;font-family:Arial,sans-serif}.page{width:210mm;height:297mm;margin:16px auto;padding:15mm 19mm;background:#fff;box-shadow:0 4px 20px #0002;display:flex;flex-direction:column;justify-content:space-between}.bast-copy{height:126mm;position:relative;padding:0 0 4mm;break-inside:avoid}.bast-copy+.bast-copy{padding-top:4mm}.bast-copy-heading{height:17mm;display:grid;grid-template-columns:23mm 1fr 23mm;align-items:center;border-bottom:1px solid #111;margin-bottom:7mm}.bast-copy-heading img{width:21mm;height:16mm;object-fit:contain}.bast-copy-heading h1{text-align:center;font-size:13pt;line-height:1.25;margin:0}.bast-copy-body{font-size:11pt;line-height:1.6;margin:0 0 7mm;text-align:justify}.bast-signature-layout{position:relative;min-height:69mm;padding-right:77mm;font-size:11pt;line-height:1.5}.bast-person{width:100%;margin:0 0 4mm}.bast-person>div:not(.bast-blank-signature){min-height:6mm;white-space:nowrap}.bast-person span{display:inline-block;width:5mm}.bast-blank-signature{margin:12mm 0 0 14mm;width:42mm;text-align:center;white-space:nowrap}.bast-receiver{margin-top:2mm}.bast-signature-head{position:absolute;right:0;top:50mm;width:72mm;height:32mm;padding:2mm;border:1px solid #111;text-align:left;font-size:11pt}.bast-head-space{height:10mm;display:flex;align-items:center}.bast-signature-image{display:block;max-width:48mm;height:10mm;object-fit:contain;object-position:left center}.bast-signature-head>b{display:block;text-align:center;font-size:10pt}.bast-signature-head>div:last-child{text-align:center;font-size:9pt}.sample{position:absolute;right:19mm;top:5mm;font-size:8pt;color:#94a3b8}@page{size:A4 portrait;margin:0}@media print{html,body{width:210mm;height:297mm;margin:0}.page{width:210mm;height:297mm;margin:0;padding:15mm 19mm;box-shadow:none}.bast-copy{height:126mm}.sample{display:none}}</style></head><body><main class="page">${isSample ? '<span class="sample">CONTOH TEMPLATE</span>' : ""}${block(false)}${block(true)}</main></body></html>`;
+  }
+  const bastSection = (heading, action, fromName, toName) => `<section class="bast-section"><div class="bast-subtitle">${heading}</div><p>Pada Hari <b>${safe(letter.dayName || "________")}</b> Tanggal <b>${dateLabel}</b> jam <span class="blank">________</span> ${action} sejumlah <span class="blank">________</span> paket makanan bergizi di Satuan Pelayanan Pemenuhan Gizi (SPPG) <b>${kitchen}</b>, ${address}.</p><div class="bast-parties"><div><div class="party-line"><span>Yang menyerahkan</span><b>${fromName}</b></div><div class="party-line"><span>Nomor Telepon</span><b>${heading.includes("PENERIMAAN") ? driverPhone : contact || "________________"}</b></div></div><div><div class="party-line"><span>Diterima oleh</span><b>${toName}</b></div><div class="party-line"><span>Nomor Telepon</span><b>${heading.includes("PENERIMAAN") ? contact || "________________" : driverPhone}</b></div></div></div><div class="bast-sign-grid"><div class="bast-sign">(<b>${fromName}</b>)</div><div class="bast-sign">(<b>${toName}</b>)</div><div class="bast-head">Mengetahui:${signature(settings.sppHeadSignatureDataUrl, "Kepala SPPG")}<strong>${safe(letter.acknowledger || "____________________________")}</strong><span>${safe(letter.acknowledgerTitle || "Kepala SPPG")} ${kitchen}</span></div></div></section>`;
+  const bastLayout = isBast ? `<div class="bast-title">BERITA ACARA PENERIMAAN PAKET MAKANAN PROGRAM MAKAN BERGIZI</div><div class="number">Nomor: ${displayNumber}</div>${bastSection("BERITA ACARA PENERIMAAN PAKET MAKANAN", "telah diterima", driver, safe(recipientName || "________________"))}${bastSection("BERITA ACARA PENGEMBALIAN OMPreng", "telah diserahkan kembali", safe(recipientName || "________________"), driver)}` : `<div class="title">${safe(title)}</div><div class="number">Nomor: ${displayNumber}</div><p>Kepada Yth.<br><b>${safe(recipientName || "Penerima")}</b><br>Di Tempat</p><p class="content">Dengan hormat,<br>${description}</p><p class="content">Demikian surat ini kami sampaikan. Atas perhatian dan kerja samanya, kami ucapkan terima kasih.</p><div class="date">${safe(settings.kitchenAddress || kitchen)}, ${dateLabel}</div><div class="signatures"><div class="signature">Hormat kami<div class="gap"></div><div class="name">${safe(letter.signatoryOne)}</div></div><div class="signature">Mengetahui<div class="gap"></div><div class="name">${safe(letter.signatoryTwo)}</div></div></div>`;
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#e8edf2;color:#111;font:9pt/1.35 Arial,sans-serif}.page{position:relative;width:210mm;min-height:297mm;margin:16px auto;padding:18mm 19mm;background:#fff;box-shadow:0 4px 20px #0002}.kop{display:flex;align-items:center;justify-content:flex-start;gap:10px;text-align:left;border-bottom:2px solid #111;padding-bottom:7px}.logo{width:38px;height:38px;object-fit:contain}.koptext{flex:1;text-align:left}.foundation,.kitchen{font-size:9pt;font-weight:bold;text-transform:uppercase}.address,.contact{font-size:8pt}.title{text-align:left;font-size:9pt;font-weight:bold;margin:12px 0 16px}.number{text-align:left;margin:0 0 12px;font-size:8pt}.content{text-align:justify;margin:8px 0}.bast-title{text-align:center;font-weight:bold;font-size:9pt;margin:12px 0 15px}.bast-section{font-size:8pt;margin:0 0 13px;break-inside:avoid}.bast-subtitle{text-align:center;font-weight:bold;margin:0 0 9px}.bast-section p{margin:7px 0 9px;text-align:justify;line-height:1.45}.blank{display:inline-block;min-width:38px;border-bottom:1px solid #111;height:10px}.bast-parties{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:8px;line-height:1.8}.party-line{display:flex;align-items:end;gap:6px;min-height:18px;border-bottom:1px solid #111}.party-line span{flex:none}.party-line b{min-width:100px}.bast-sign-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:5px;align-items:start;min-height:76px}.bast-sign{padding-top:46px;text-align:center}.bast-head{border:1px solid #111;height:76px;padding:5px;display:flex;flex-direction:column;align-items:flex-start}.bast-head strong{margin-top:auto;text-decoration:underline}.bast-head span{font-size:7pt}.bast-signature-image{height:25px;max-width:90px;object-fit:contain;object-position:left;margin:2px 0}.gap{height:48px}.name{text-decoration:underline;font-weight:bold}.date{text-align:right;margin-top:12px}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:center;margin-top:32px}.signature{min-height:90px}.sample{position:absolute;right:19mm;top:6mm;font-size:8pt;color:#94a3b8}@page{size:A4;margin:0}@media print{html,body{width:210mm;min-height:297mm;margin:0}.page{width:210mm;height:297mm;min-height:297mm;margin:0;padding:18mm 19mm;box-shadow:none;overflow:hidden;break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}.sample{display:none}}</style></head><body><main class="page">${isSample ? '<span class="sample">CONTOH TEMPLATE</span>' : ""}<header class="kop">${logo(leftLogo, "Logo yayasan")}${rightLogo ? logo(rightLogo, "Logo SPPG", "logo-right") : ""}<div class="koptext"><div class="foundation">${foundation}</div><div class="kitchen">${kitchen}</div><div class="address">${address}</div><div class="contact">Telp. ${phone}</div></div></header>${bastLayout}</main></body></html>`;
+}
+function buildSalaryReceiptHtml(receipt, isSample = false) {
+  const settings = receipt.header || getSppHeaderSettings();
+  const safe = (value) => escapeHtml(String(value ?? "").trim());
+  const foundation = safe(settings.foundationName || "Nama Yayasan");
+  const kitchen = safe(settings.kitchenName || "Nama SPPG / Dapur");
+  const address = safe(settings.kitchenAddress || "Alamat SPPG");
+  const leftLogo = settings.leftLogoDataUrl || settings.foundationLogoDataUrl || "";
+  const rightLogo = settings.rightLogoDataUrl || settings.kitchenLogoDataUrl || "";
+  const logo = (url, alt, extra = "") => typeof url === "string" && url.startsWith("data:image/") ? `<img class="logo ${extra}" src="${safe(url)}" alt="${alt}">` : "";
+  const amount = Number(receipt.amount || 0);
+  const amountText = amount.toLocaleString("id-ID");
+  const amountWords = terbilangRupiah(amount);
+  const dateLabel = safe(formatLetterDate(receipt.date));
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#e8edf2;color:#111;font:11pt/1.55 Arial,sans-serif}.page{position:relative;width:210mm;min-height:297mm;margin:16px auto;padding:20mm;background:#fff;box-shadow:0 4px 20px #0002}.kop{display:flex;align-items:center;justify-content:center;gap:12px;text-align:center;border-bottom:3px double #111;padding-bottom:10px}.logo{width:65px;height:65px;object-fit:contain}.logo-right{order:3}.koptext{flex:1}.foundation,.kitchen{font-weight:bold;text-transform:uppercase}.address{font-size:9pt}.title{text-align:center;font-size:14pt;font-weight:bold;text-decoration:underline;margin:24px 0 4px}.number{text-align:center;margin-bottom:30px}.line{margin:22px 0}.amount-box{border:1px solid #111;padding:14px;text-align:center;font-size:16pt;font-weight:bold;margin:18px 0}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:36px;text-align:center;margin-top:60px}.signature{min-height:130px}.gap{height:72px}.name{font-weight:bold;text-decoration:underline}.date{text-align:right;margin-top:30px}.sample{position:absolute;right:20mm;top:7mm;font-size:8pt;color:#94a3b8}@page{size:A4;margin:0}@media print{body{background:#fff}.page{width:210mm;min-height:297mm;margin:0;box-shadow:none}.sample{display:none}}</style></head><body><main class="page">${isSample ? '<span class="sample">CONTOH TEMPLATE</span>' : ""}<header class="kop">${logo(leftLogo, "Logo yayasan")}${logo(rightLogo, "Logo SPPG", "logo-right")}<div class="koptext"><div class="foundation">${foundation}</div><div class="kitchen">${kitchen}</div><div class="address">${address}</div></div></header><div class="title">KUITANSI</div><div class="number">Nomor: ${safe(receipt.number || "")}</div><p class="line">Sudah terima dari: <b>${kitchen}</b></p><p class="line">Uang sejumlah:</p><div class="amount-box">Rp ${amountText}</div><p class="line"><i>(${safe(amountWords)})</i></p><p class="line">Untuk pembayaran gaji periode <b>${safe(receipt.period)}</b> kepada <b>${safe(receipt.recipientName)}</b>${receipt.position ? `, jabatan ${safe(receipt.position)}` : ""}.</p>${receipt.description ? `<p class="line">Keterangan: ${safe(receipt.description)}</p>` : ""}<p class="date">${safe(settings.kitchenAddress || kitchen)}, ${dateLabel}</p><div class="signatures"><div class="signature">Yang Membayar<div class="gap"></div><div class="name">${safe(receipt.payerName)}</div></div><div class="signature">Yang Menerima<div class="gap"></div><div class="name">${safe(receipt.recipientSignature || receipt.recipientName)}</div></div></div></main></body></html>`;
+}
+
+window.openSalaryReceiptForm = function () {
+  const form = document.querySelector("#salaryReceiptModal form");
+  form?.reset();
+  document.getElementById("salaryReceiptDate").value = getLocalDateString();
+  salaryReceiptDraftRef = createPaymentLetterDraft("salary_receipt").ref;
+  document.getElementById("salaryReceiptNumber").value =
+    getPaymentLetterNumber("salary_receipt", salaryReceiptDraftRef);
+  document.getElementById("salaryReceiptPayer").value = getSppHeaderSettings().kitchenName || "";
+  const modal = document.getElementById("salaryReceiptModal");
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+};
+
+window.closeSalaryReceiptForm = function () {
+  const modal = document.getElementById("salaryReceiptModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  salaryReceiptDraftRef = null;
+};
+
+window.saveSalaryReceipt = async function (event) {
+  event.preventDefault();
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah kuitansi", "error");
+  if (!salaryReceiptDraftRef)
+    salaryReceiptDraftRef = createPaymentLetterDraft("salary_receipt").ref;
+  document.getElementById("salaryReceiptNumber").value =
+    getPaymentLetterNumber("salary_receipt", salaryReceiptDraftRef);
+  const data = {
+    type: "salary_receipt",
+    number: getPaymentLetterNumber("salary_receipt", salaryReceiptDraftRef),
+    date: document.getElementById("salaryReceiptDate").value,
+    recipientName: document.getElementById("salaryReceiptName").value.trim(),
+    position: document.getElementById("salaryReceiptPosition").value.trim(),
+    period: document.getElementById("salaryReceiptPeriod").value.trim(),
+    amount: Number(document.getElementById("salaryReceiptAmount").value),
+    description: document.getElementById("salaryReceiptDescription").value.trim(),
+    payerName: document.getElementById("salaryReceiptPayer").value.trim(),
+    recipientSignature: document.getElementById("salaryReceiptReceiver").value.trim(),
+    header: { ...getSppHeaderSettings() },
+    createdAt: new Date().toISOString(),
+    createdByEmail: window.appState.user?.email || "",
+    createdByName: window.appState.user?.displayName || window.appState.user?.email || "",
+  };
+  const button = document.querySelector("#salaryReceiptModal form button[type='submit']");
+  setButtonLoading(button, true, "Menyimpan...");
+  try {
+    const receiptRef = salaryReceiptDraftRef;
+    await setDoc(receiptRef, data);
+    const savedReceipt = { ...data, id: receiptRef.id };
+    window.appState.sppLetters = [...(window.appState.sppLetters || []), savedReceipt];
+    window.appState.sppLettersLoaded = true;
+    renderSppLetters();
+    window.closeSalaryReceiptForm();
+    showOutgoingLetterPreview(savedReceipt);
+    showToast("Kuitansi penerimaan gaji berhasil disimpan", "success");
+  } catch (error) {
+    showToast(error.message || "Kuitansi gagal disimpan", "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+};
+
+window.previewSalaryReceiptTemplate = function () {
+  showOutgoingLetterPreview({
+    type: "salary_receipt",
+    number: "001/KWT/SPPG/2026",
+    date: getLocalDateString(),
+    recipientName: "Nama Penerima Gaji",
+    position: "Jabatan",
+    period: "Desember 2026",
+    amount: 3500000,
+    description: "Pembayaran gaji bulanan",
+    payerName: "Bendahara SPPG",
+    recipientSignature: "Nama Penerima Gaji",
+    header: { ...getSppHeaderSettings() },
+    isSample: true,
+  }, true);
+};
+
+window.openOutgoingLetterForm = function (type = "surat_keluar") {
+  const form = document.querySelector("#outgoingLetterModal form");
+  form?.reset();
+  outgoingLetterDraftRef = createPaymentLetterDraft(type).ref;
+  document.getElementById("outgoingLetterId").value = "";
+  document.getElementById("outgoingLetterType").value = type;
+  document.getElementById("outgoingLetterNumber").value =
+    getPaymentLetterNumber(type, outgoingLetterDraftRef);
+  document.getElementById("outgoingLetterDate").value = getLocalDateString();
+  document.getElementById("outgoingFrom").value = getSppHeaderSettings().kitchenName || "";
+  document.getElementById("outgoingTo").value = "";
+  document.getElementById("bastOmprengQuantity").value = "";
+  document.getElementById("bastOmprengUnit").value = "buah";
+  document.getElementById("bastOmprengCondition").value = "Baik dan lengkap";
+  document.getElementById("outgoingSignatoryOne").value = "";
+  document.getElementById("outgoingSignatoryTwo").value = "";
+  window.updateOutgoingLetterForm();
+  const modal = document.getElementById("outgoingLetterModal");
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+};
+
+window.updateOutgoingLetterForm = function () {
+  const type = document.getElementById("outgoingLetterType")?.value || "surat_keluar";
+  const isBast = type === "bast_ompreng";
+  if (outgoingLetterDraftRef)
+    document.getElementById("outgoingLetterNumber").value =
+      getPaymentLetterNumber(type, outgoingLetterDraftRef);
+  const quantity = document.getElementById("bastOmprengQuantity");
+  const field = document.getElementById("bastQuantityField");
+  field?.classList.toggle("hidden", !isBast);
+  if (quantity) {
+    quantity.required = isBast;
+    quantity.disabled = !isBast;
+  }
+  document.getElementById("outgoingLetterFormTitle").textContent = isBast ? "Buat Berita Acara Penerimaan Paket Makanan" : "Buat Surat Keluar";
+  document.getElementById("outgoingFromLabel").textContent = isBast ? "Pihak yang menyerahkan" : "Pengirim";
+  document.getElementById("outgoingToLabel").textContent = isBast ? "Pihak yang menerima" : "Penerima";
+  document.getElementById("outgoingSignatoryOneLabel").textContent = isBast ? "Nama pihak yang menyerahkan" : "Nama penandatangan";
+  document.getElementById("outgoingSignatoryTwoLabel").textContent = isBast ? "Nama pihak yang menerima" : "Jabatan / pihak yang mengetahui";
+};
+
+window.closeOutgoingLetterForm = function () {
+  const modal = document.getElementById("outgoingLetterModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  outgoingLetterDraftRef = null;
+};
+
+window.saveOutgoingLetter = async function (event) {
+  event.preventDefault();
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah surat", "error");
+  const type = document.getElementById("outgoingLetterType").value;
+  if (!outgoingLetterDraftRef)
+    outgoingLetterDraftRef = createPaymentLetterDraft(type).ref;
+  document.getElementById("outgoingLetterNumber").value =
+    getPaymentLetterNumber(type, outgoingLetterDraftRef);
+  const data = {
+    type,
+    number: getPaymentLetterNumber(type, outgoingLetterDraftRef),
+    date: document.getElementById("outgoingLetterDate").value,
+    from: document.getElementById("outgoingFrom").value.trim(),
+    to: document.getElementById("outgoingTo").value.trim(),
+    subject: type === "bast_ompreng" ? "Berita Acara Penerimaan Paket Makanan" : "Surat Keluar",
+    description: document.getElementById("outgoingDescription").value.trim(),
+    signatoryOne: document.getElementById("outgoingSignatoryOne").value.trim(),
+    signatoryTwo: document.getElementById("outgoingSignatoryTwo").value.trim(),
+    header: { ...getSppHeaderSettings() },
+    createdAt: new Date().toISOString(),
+    createdByEmail: window.appState.user?.email || "",
+    createdByName: window.appState.user?.displayName || window.appState.user?.email || "",
+  };
+  if (type === "bast_ompreng") {
+    data.quantity = Number(document.getElementById("bastOmprengQuantity").value);
+    data.unit = document.getElementById("bastOmprengUnit").value.trim() || "buah";
+    data.condition = document.getElementById("bastOmprengCondition").value.trim() || "Baik dan lengkap";
+  }
+  const button = document.querySelector("#outgoingLetterModal form button[type='submit']");
+  setButtonLoading(button, true, "Menyimpan...");
+  try {
+    const letterRef = outgoingLetterDraftRef;
+    await setDoc(letterRef, data);
+    const savedLetter = { ...data, id: letterRef.id };
+    window.appState.sppLetters = [...(window.appState.sppLetters || []), savedLetter];
+    window.appState.sppLettersLoaded = true;
+    renderSppLetters();
+    window.closeOutgoingLetterForm();
+    showOutgoingLetterPreview(savedLetter);
+    showToast("Surat keluar berhasil disimpan", "success");
+  } catch (error) {
+    showToast(error.message || "Surat keluar gagal disimpan", "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+};
+
+function showOutgoingLetterPreview(letter) {
+  setBastPreviewDateControlVisible(false);
+  const modal = document.getElementById("sppPreviewModal");
+  const previewFrame = document.getElementById("sppPreviewFrame");
+  if (!modal || !previewFrame) return;
+  document.getElementById("sppPreviewTitle").textContent = letter.type === "bast_ompreng" ? (letter.isSample ? "Contoh Template BAST Ompreng" : "Pratinjau Berita Acara Penerimaan Paket Makanan") : letter.type === "salary_receipt" ? (letter.isSample ? "Contoh Template Kuitansi Penerimaan Gaji" : "Pratinjau Kuitansi Penerimaan Gaji") : letter.isSample ? "Contoh Template Surat Keluar" : "Pratinjau Surat Keluar";
+  previewFrame.dataset.bastReady = "true";
+  previewFrame.srcdoc = letter.type === "salary_receipt" ? buildSalaryReceiptHtml(letter, Boolean(letter.isSample)) : buildOutgoingLetterHtml(letter, Boolean(letter.isSample));
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+
+window.previewOutgoingLetterTemplate = function (type = "surat_keluar") {
+  const isBast = type === "bast_ompreng";
+  const settings = getSppHeaderSettings();
+  showOutgoingLetterPreview({
+    type,
+    number: getNextSppLetterNumberPreview(getLocalDateString()),
+    date: getLocalDateString(),
+    from: isBast ? "SPPG Contoh" : "SPPG Contoh",
+    to: isBast ? "Sekolah Contoh" : "Instansi Tujuan",
+    subject: isBast ? "Berita Acara Penerimaan Paket Makanan" : "SURAT KELUAR",
+    description: isBast
+      ? "Ompreng diterima dalam kondisi baik dan lengkap."
+      : "Dengan hormat,\n\nMelalui surat ini kami menyampaikan maksud dan tujuan surat kepada pihak yang dituju.\n\nDemikian surat ini kami sampaikan. Atas perhatian dan kerja samanya, kami ucapkan terima kasih.",
+    quantity: 100,
+    unit: "buah",
+    condition: "Diterima",
+    pmBast: isBast,
+    driver: "Nama Driver",
+    driverPhone: "08xxxxxxxxxx",
+    platNomor: "B 1234 ABC",
+    recipientPhone: "08xxxxxxxxxx",
+    senderPhone: settings.kitchenPhone || "08xxxxxxxxxx",
+    dayName: new Intl.DateTimeFormat("id-ID", { weekday: "long" }).format(new Date()),
+    acknowledger: settings.sppHeadName || "Nama Kepala SPPG",
+    acknowledgerTitle: "Kepala SPPG",
+    signatoryOne: "(Nama pihak pertama)",
+    signatoryTwo: "(Nama pihak kedua)",
+    header: { ...getSppHeaderSettings() },
+    isSample: true,
+  }, true);
+};
+
+function getActivePmForOmprengBast() {
+  return (window.appState.pms || []).filter((pm) =>
+    (pm.status || "Aktif") === "Aktif" && ["SD", "TK", "SMP", "SMA", "B3"].includes(pm.jenis),
+  );
+}
+
+function setBastPreviewDateControlVisible(visible) {
+  const control = document.getElementById("bastPreviewDateControl");
+  if (!control) return;
+  control.classList.toggle("hidden", !visible);
+  control.style.display = visible ? "flex" : "";
+}
+
+function renderActivePmBastPreview(pms, isPrint = false) {
+  const settings = getSppHeaderSettings();
+  const dateInput = document.getElementById("bastPreviewDate");
+  if (dateInput && !dateInput.value) dateInput.value = getLocalDateString();
+  const date = dateInput?.value || getLocalDateString();
+  const modal = document.getElementById("sppPreviewModal");
+  const previewFrame = document.getElementById("sppPreviewFrame");
+  if (!modal || !previewFrame) return;
+  setBastPreviewDateControlVisible(true);
+  document.getElementById("sppPreviewTitle").textContent = `BAST Ompreng | ${pms.length} PM Aktif | ${isPrint ? "Siap Cetak" : "Pratinjau Semua"}`;
+  previewFrame.dataset.bastReady = "false";
+  const records = pms.map((pm) => ({
+    date,
+    name: pm.nama || pm.lokasi || "Penerima Manfaat",
+    driver: pm.driver || "",
+    driverPhone: pm.driverPhone || "",
+    plate: pm.platNomor || "",
+  }));
+  const templateUrl = new URL("./assets/surat/BERITA%20ACARA%20MBG.pdf", location.href).href;
+  const helperUrl = new URL("./assets/surat/bast-pdf-preview.js?v=84", location.href).href;
+  const payload = JSON.stringify({
+    records,
+    settings: {
+      kitchenName: settings.kitchenName || "SPPG",
+      kitchenPhone: settings.kitchenPhone || "",
+      sppHeadName: settings.sppHeadName || "",
+      sppHeadTitle: settings.sppHeadTitle || "Kepala SPPG",
+      sppHeadSignatureDataUrl: settings.sppHeadSignatureDataUrl || "",
+    },
+    templateUrl,
+    emblemUrl: new URL("./assets/surat/bast-emblem-square.png", location.href).href,
+    fontUrls: {
+      regular: new URL("./assets/fonts/Carlito-Regular.ttf", location.href).href,
+      bold: new URL("./assets/fonts/Carlito-Bold.ttf", location.href).href,
+    },
+    autoPrint: isPrint,
+  }).replaceAll("<", "\\u003c");
+  previewFrame.onload = null;
+  const previousPdfUrl = previewFrame.dataset.bastPdfUrl;
+  if (previousPdfUrl) URL.revokeObjectURL(previousPdfUrl);
+  previewFrame.dataset.bastPdfUrl = "";
+  previewFrame.srcdoc = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pratinjau PDF BAST</title><style>html,body{margin:0;min-height:100%;background:#f1f5f9;font:14px Arial,sans-serif}.loading{display:flex;min-height:80vh;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;color:#334155}.loading:before{content:"";width:18px;height:18px;border-radius:50%;border:3px solid #cbd5e1;border-top-color:#0369a1;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.loading.error:before{display:none}</style></head><body><div id="bastLoading" class="loading">Menyiapkan pratinjau PDF...</div><script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" onload="window.bastPdfLibReady=true" onerror="window.bastPdfLibReady=false"><\/script><script src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js" onload="window.bastFontkitReady=true" onerror="window.bastFontkitReady=false"><\/script><script src="${helperUrl}" onerror="window.bastHelperReady=false"><\/script><script>const payload=${payload};const loading=document.getElementById('bastLoading');if(window.bastPdfLibReady===false||window.bastFontkitReady===false){loading.classList.add('error');loading.textContent='Pustaka PDF atau font gagal dimuat. Periksa koneksi internet.';parent.showToast?.('Pustaka PDF atau font gagal dimuat','error');}else if(typeof PDFLib==='undefined'||typeof fontkit==='undefined'||typeof window.renderBastPdfPreview!=='function'){setTimeout(()=>{if(typeof PDFLib==='undefined'||typeof fontkit==='undefined'||typeof window.renderBastPdfPreview!=='function'){loading.classList.add('error');loading.textContent='Pratinjau PDF gagal dimuat.';parent.showToast?.('Pratinjau PDF gagal dimuat','error');}},3000);}else{window.renderBastPdfPreview(payload,PDFLib,fontkit,loading).then(pdf=>parent.showBastPdfPreview(pdf,payload.autoPrint)).catch(error=>{loading.classList.add('error');loading.textContent='Gagal mengisi PDF BAST: '+error.message;parent.showToast?.('PDF BAST gagal dibuat: '+error.message,'error');});}<\/script></body></html>`;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+
+window.showBastPdfPreview = function (pdfBlob, autoPrint = false) {
+  const previewFrame = document.getElementById("sppPreviewFrame");
+  if (!previewFrame) return;
+  const previousPdfUrl = previewFrame.dataset.bastPdfUrl;
+  if (previousPdfUrl) URL.revokeObjectURL(previousPdfUrl);
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  previewFrame.dataset.bastPdfUrl = pdfUrl;
+  previewFrame.dataset.bastReady = "false";
+  let autoPrintStarted = false;
+  const markPdfReady = () => {
+    previewFrame.onload = null;
+    previewFrame.dataset.bastReady = "true";
+    if (autoPrint && !autoPrintStarted) {
+      autoPrintStarted = true;
+      setTimeout(() => previewFrame.contentWindow?.print(), 700);
+    }
+  };
+  previewFrame.onload = markPdfReady;
+  previewFrame.removeAttribute("srcdoc");
+  previewFrame.src = pdfUrl;
+  previewFrame.dataset.bastReady = "true";
+  setTimeout(markPdfReady, 2000);
+};
+window.previewActivePmBast = function () {
+  if (!window.appState.pmsLoaded) return showToast("Data penerima manfaat masih dimuat", "error");
+  const pms = getActivePmForOmprengBast();
+  if (!pms.length) return showToast("Belum ada sekolah atau B3 aktif", "error");
+  renderActivePmBastPreview(pms);
+};
+
+window.printActivePmBast = function () {
+  if (!window.appState.pmsLoaded) return showToast("Data penerima manfaat masih dimuat", "error");
+  const pms = getActivePmForOmprengBast();
+  if (!pms.length) return showToast("Belum ada sekolah atau B3 aktif", "error");
+  renderActivePmBastPreview(pms, true);
+};
+
+function updateActivePmBastCount() {
+  const count = document.getElementById("bastActivePmCount");
+  if (!count) return;
+  if (!window.appState.pmsLoaded) {
+    count.textContent = "Memuat PM aktif...";
+    return;
+  }
+  count.textContent = `${getActivePmForOmprengBast().length} PM aktif`;
+}
+
+window.openSavedOutgoingLetter = function (letterId) {
+  const letter = (window.appState.sppLetters || []).find((entry) => String(entry.id) === String(letterId));
+  if (letter) showOutgoingLetterPreview(letter);
+};
+
+window.deleteSavedOutgoingLetter = async function (letterId) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat menghapus surat", "error");
+  const letter = (window.appState.sppLetters || []).find((entry) => String(entry.id) === String(letterId));
+  if (!letter || !window.confirm(`Hapus ${letter.type === "bast_ompreng" ? "BAST Ompreng" : "surat keluar"} nomor ${letter.number}?`)) return;
+  try {
+    await deleteDoc(doc(db, "payment_letters", String(letterId)));
+    window.appState.sppLetters = (window.appState.sppLetters || []).filter((entry) => String(entry.id) !== String(letterId));
+    renderSppLetters();
     showToast("Surat berhasil dihapus", "success");
   } catch (error) {
     showToast(error.message || "Surat gagal dihapus", "error");
@@ -3599,6 +4542,29 @@ function getSppItems(category = getSppItemCategory()) {
     : window.appState.barang || [];
 }
 
+function getSppDefaultSupplier(item, masterItem) {
+  const suppliers = window.appState.suppliers || [];
+  const supplierId = masterItem?.supplierId || item?.supplierId || "";
+  const supplierById = suppliers.find(
+    (supplier) => String(supplier.id) === String(supplierId),
+  );
+  if (supplierById) return supplierById;
+
+  const supplierName = String(
+    masterItem?.supplierName || item?.supplierName || "",
+  )
+    .trim()
+    .toLocaleLowerCase("id-ID");
+  return supplierName
+    ? suppliers.find(
+        (supplier) =>
+          String(supplier.nama || "")
+            .trim()
+            .toLocaleLowerCase("id-ID") === supplierName,
+      ) || null
+    : null;
+}
+
 function areSppItemsLoaded(category = getSppItemCategory()) {
   return category === "operasional"
     ? window.appState.barangOperasionalLoaded
@@ -3663,7 +4629,6 @@ window.refreshSppDatabaseOptions = function (row = null) {
       if (items.some((item) => String(item.id) === selectedId))
         itemSelect.value = selectedId;
       else itemSelect.value = "";
-      window.selectSppDatabaseItem(itemSelect);
     }
     if (supplierSelect) {
       const selectedId = supplierSelect.value;
@@ -3678,14 +4643,35 @@ window.refreshSppDatabaseOptions = function (row = null) {
       else supplierSelect.value = "";
       window.selectSppDatabaseSupplier(supplierSelect);
     }
+    if (itemSelect) window.selectSppDatabaseItem(itemSelect);
   });
 };
 
 window.selectSppDatabaseItem = function (select) {
   const row = select.closest("tr");
+  const selectedItemId = String(select.value || "");
+  const previousItemId = select.dataset.selectedItemId || "";
+  const itemChanged = previousItemId !== selectedItemId;
+  select.dataset.selectedItemId = selectedItemId;
   const item = getSppItems().find(
-    (entry) => String(entry.id) === String(select.value),
+    (entry) => String(entry.id) === selectedItemId,
   );
+  const itemName = String(item?.nama || item?.name || "")
+    .trim()
+    .toLocaleLowerCase("id-ID");
+  const masterItem =
+    (window.appState.masterBarang || []).find(
+      (entry) => String(entry.id) === String(item?.masterItemId || ""),
+    ) ||
+    (item
+      ? (window.appState.masterBarang || []).find(
+          (entry) =>
+            entry.kategori === getSppItemCategory() &&
+            String(entry.nama || "")
+              .trim()
+              .toLocaleLowerCase("id-ID") === itemName,
+        )
+      : null);
   const nameInput = row?.querySelector(".spp-item-name");
   if (nameInput) nameInput.value = item ? item.nama || item.name || "" : "";
   const quantityInput = row?.querySelector(".spp-item-quantity");
@@ -3702,6 +4688,26 @@ window.selectSppDatabaseItem = function (select) {
   if (unitInput) unitInput.value = item?.satuan || "";
   if (unitLabel) unitLabel.textContent = item?.satuan || "";
   if (priceInput) priceInput.value = item ? Number(item.harga || 0) : "";
+  const supplierSelect = row?.querySelector(".spp-item-supplier-select");
+  const defaultSupplier = getSppDefaultSupplier(item, masterItem);
+  if (
+    supplierSelect &&
+    defaultSupplier &&
+    (itemChanged || !supplierSelect.value)
+  ) {
+    if (supplierSelect.options?.[0])
+      supplierSelect.options[0].textContent = "Pilih supplier";
+    supplierSelect.value = String(defaultSupplier.id);
+    window.selectSppDatabaseSupplier(supplierSelect);
+  } else if (supplierSelect && (!item || itemChanged)) {
+    supplierSelect.value = "";
+    window.selectSppDatabaseSupplier(supplierSelect);
+    if (itemChanged && supplierSelect.options?.[0]) {
+      supplierSelect.options[0].textContent = masterItem?.supplierId
+        ? "Supplier default tidak ditemukan"
+        : "Atur supplier default di Master Barang";
+    }
+  }
   window.calculateSppRowTotal(row);
 };
 
@@ -3895,7 +4901,7 @@ window.addAllSppItemsForDate = function (button) {
   });
   window.updateSppPaymentTotal();
   showToast(
-    `${pendingItems.length} barang ${categoryLabel} berhasil ditambahkan. Pilih supplier untuk setiap barang.`,
+    `${pendingItems.length} barang ${categoryLabel} berhasil ditambahkan. Supplier default terisi otomatis dari Master Barang jika tersedia; pilih supplier untuk barang lainnya.`,
     "success",
   );
 };
@@ -4253,14 +5259,19 @@ window.prepareSppAttachments = async function (event, kind = "product") {
   }
   if (status)
     status.innerHTML =
-      '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Mengompres foto...';
+      '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Memuat foto asli...';
   try {
-    const compressedPhotos = [];
+    const originalPhotos = [];
     for (const file of files) {
-      const compressed = await compressArrivalPhoto(file);
-      compressedPhotos.push({ name: file.name, dataUrl: compressed.dataUrl });
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Foto gagal dibaca."));
+        reader.readAsDataURL(file);
+      });
+      originalPhotos.push({ name: file.name, dataUrl });
     }
-    photos.push(...compressedPhotos);
+    photos.push(...originalPhotos);
     renderSppAttachmentPreviews();
   } catch (error) {
     if (status)
@@ -4271,9 +5282,284 @@ window.prepareSppAttachments = async function (event, kind = "product") {
   }
 };
 
+function readBlobAsDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Foto dari Google Drive gagal dibaca."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function getSppAttachmentPhotos(attachments) {
+  return [
+    ...(attachments.productLayouts || []).flatMap((group) => group.photos || []),
+    ...(attachments.invoicePhotos || []),
+  ];
+}
+
+async function getSppDriveAccessToken() {
+  return authorizeGoogleDrive();
+}
+
+async function verifySppDriveFolder(accessToken) {
+  const response = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(SPP_DRIVE_FOLDER_ID)}?supportsAllDrives=true&fields=id,name,mimeType,capabilities(canAddChildren)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  const result = await response.json().catch(() => ({}));
+  if (response.status === 401) clearDriveToken();
+  const driveError = String(result.error?.message || "");
+  const driveReason = String(
+    result.error?.errors?.[0]?.reason || result.error?.status || "",
+  );
+  const connectedEmail = window.appState.user?.email || "akun Google aplikasi";
+  if (
+    /has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(
+      `${driveError} ${driveReason}`,
+    )
+  )
+    throw new Error(
+      "Google Drive API belum aktif untuk project aplikasi. Aktifkan Google Drive API di Google Cloud Console, lalu coba lagi.",
+    );
+  if (/insufficientAuthenticationScopes/i.test(driveReason))
+    throw new Error(
+      `Izin OAuth aplikasi belum mencakup akses Google Drive. Keluar lalu masuk kembali dengan akun ${connectedEmail} dan setujui izin Drive.`,
+    );
+  if ([403, 404].includes(response.status)) {
+    throw new Error(
+      `Google Drive menolak folder tujuan (HTTP ${response.status}; ${driveReason || driveError || "tanpa detail"}). Pastikan folder dibagikan ke ${connectedEmail} sebagai Editor dan login ulang agar izin Drive diperbarui.`,
+    );
+  }
+  if (!response.ok)
+    throw new Error(
+      result.error?.message ||
+        "Folder Google Drive tidak dapat diakses. Pastikan akun Google yang tersambung memiliki akses Editor ke folder tersebut.",
+    );
+  if (
+    result.mimeType !== "application/vnd.google-apps.folder" ||
+    result.capabilities?.canAddChildren === false
+  )
+    throw new Error(
+      "Akun Google yang tersambung tidak memiliki izin untuk menambahkan foto ke folder tujuan.",
+    );
+}
+
+async function uploadSppPhotoToDrive(photo, accessToken) {
+  const dataUrl = String(photo.dataUrl || "");
+  if (photo.driveFileId) return photo;
+  let sourceResponse;
+  const sourceDriveId = dataUrl.match(
+    /^https?:\/\/(?:drive|docs)\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*?\bid=)([^/?&]+)/i,
+  )?.[1];
+  if (sourceDriveId) {
+    sourceResponse = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(sourceDriveId)}?alt=media`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+  } else if (/^(?:data:image\/|https?:\/\/)/i.test(dataUrl)) {
+    sourceResponse = await fetch(dataUrl);
+  } else {
+    return photo;
+  }
+  if (sourceResponse.status === 401) clearDriveToken();
+  if (!sourceResponse.ok)
+    throw new Error(
+      `Foto "${photo.name || "lampiran"}" tidak dapat dibaca untuk dipindahkan ke Google Drive.`,
+    );
+  const blob = await sourceResponse.blob();
+  if (!blob.type.startsWith("image/"))
+    throw new Error(
+      `File "${photo.name || "lampiran"}" bukan gambar yang dapat diunggah.`,
+    );
+  const mimeType = blob.type || "image/jpeg";
+  const metadata = {
+    name: photo.name || `foto-spp-${Date.now()}.jpg`,
+    mimeType,
+    parents: [SPP_DRIVE_FOLDER_ID],
+    description: "Lampiran foto Surat Permintaan Pembayaran SPPG",
+  };
+  const initiate = await fetch(
+    "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": mimeType,
+        "X-Upload-Content-Length": String(blob.size),
+      },
+      body: JSON.stringify(metadata),
+    },
+  );
+  const initiateResult = await initiate.json().catch(() => ({}));
+  if (initiate.status === 401) clearDriveToken();
+  if (!initiate.ok)
+    throw new Error(
+      initiateResult.error?.message ||
+        "Google Drive gagal menyiapkan upload foto.",
+    );
+  const uploadUrl = initiate.headers.get("Location");
+  if (!uploadUrl)
+    throw new Error("Google Drive tidak mengembalikan alamat upload foto.");
+
+  const uploadResponse = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": mimeType,
+    },
+    body: blob,
+  });
+  const driveFile = await uploadResponse.json().catch(() => ({}));
+  if (uploadResponse.status === 401) clearDriveToken();
+  if (!uploadResponse.ok)
+    throw new Error(
+      driveFile.error?.message || "Upload foto asli ke Google Drive gagal.",
+    );
+  if (!driveFile.id)
+    throw new Error("Google Drive tidak mengembalikan ID file foto.");
+
+  return {
+    name: photo.name || driveFile.name,
+    driveFileId: driveFile.id,
+    driveUrl:
+      driveFile.webViewLink ||
+      `https://drive.google.com/file/d/${encodeURIComponent(driveFile.id)}/view`,
+    mimeType: driveFile.mimeType || mimeType,
+    size: Number(driveFile.size) || blob.size,
+    driveFolderId: SPP_DRIVE_FOLDER_ID,
+  };
+}
+
+async function saveSppAttachmentsToDrive(attachments, onProgress, uploadedIds) {
+  const normalized = normalizeSppAttachments(attachments);
+  const photosToUpload = getSppAttachmentPhotos(normalized).filter(
+    (photo) =>
+      !photo.driveFileId &&
+      /^(?:data:image\/|https?:\/\/)/i.test(String(photo.dataUrl || "")),
+  );
+  const accessToken = photosToUpload.length
+    ? await getSppDriveAccessToken()
+    : "";
+  if (accessToken) await verifySppDriveFolder(accessToken);
+  let completed = 0;
+  const uploadPhotos = async (photos) => {
+    const result = [];
+    for (const photo of photos) {
+      if (photo.driveFileId) {
+        const { dataUrl, ...savedPhoto } = photo;
+        result.push(savedPhoto);
+      } else {
+        const savedPhoto = await uploadSppPhotoToDrive(photo, accessToken);
+        if (savedPhoto.driveFileId)
+          uploadedIds.push(savedPhoto.driveFileId);
+        result.push(savedPhoto);
+        completed += 1;
+        onProgress?.(completed, photosToUpload.length);
+      }
+    }
+    return result;
+  };
+  const productLayouts = [];
+  for (const group of normalized.productLayouts) {
+    productLayouts.push({
+      ...group,
+      photos: await uploadPhotos(group.photos || []),
+    });
+  }
+  return {
+    productLayouts,
+    invoicePhotos: await uploadPhotos(normalized.invoicePhotos),
+  };
+}
+
+async function loadSppAttachmentsFromDrive(attachments) {
+  const normalized = normalizeSppAttachments(attachments);
+  const drivePhotos = getSppAttachmentPhotos(normalized).filter(
+    (photo) =>
+      photo.driveFileId &&
+      !/^data:image\//i.test(String(photo.dataUrl || "")),
+  );
+  if (!drivePhotos.length) return normalized;
+
+  const accessToken = await getSppDriveAccessToken();
+  const loadPhotos = async (photos) =>
+    Promise.all(
+      photos.map(async (photo) => {
+        if (
+          !photo.driveFileId ||
+          /^data:image\//i.test(String(photo.dataUrl || ""))
+        )
+          return photo;
+        const response = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(photo.driveFileId)}?alt=media`,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+        );
+        if (response.status === 401) clearDriveToken();
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(
+            result.error?.message ||
+              `Foto "${photo.name || "lampiran"}" tidak dapat dibuka dari Google Drive.`,
+          );
+        }
+        return {
+          ...photo,
+          dataUrl: await readBlobAsDataUrl(await response.blob()),
+        };
+      }),
+    );
+  const productLayouts = [];
+  for (const group of normalized.productLayouts) {
+    productLayouts.push({
+      ...group,
+      photos: await loadPhotos(group.photos || []),
+    });
+  }
+  return {
+    productLayouts,
+    invoicePhotos: await loadPhotos(normalized.invoicePhotos),
+  };
+}
+
+async function trashSppDriveFiles(fileIds, accessToken) {
+  const failures = [];
+  for (const fileId of fileIds) {
+    try {
+      const response = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ trashed: true }),
+        },
+      );
+      if (response.status === 401) clearDriveToken();
+      if (!response.ok) failures.push(fileId);
+    } catch (error) {
+      console.error("Gagal membersihkan foto SPP di Google Drive:", error);
+      failures.push(fileId);
+    }
+  }
+  return failures;
+}
+
 function showSppPreview(data, isSample = false) {
-  const settings = data.header || getSppHeaderSettings();
+  setBastPreviewDateControlVisible(false);
+  const settings = { ...getSppHeaderSettings(), ...(data.header || {}) };
+  const previewFrame = document.getElementById("sppPreviewFrame");
+  if (previewFrame) previewFrame.dataset.bastReady = "true";
   const safe = (value) => escapeHtml(String(value ?? "").trim());
+  const signatureImage = (key, label) => {
+    const source = settings[key];
+    return typeof source === "string" && source.startsWith("data:image/")
+      ? `<img class="signature-image" src="${safe(source)}" alt="Tanda tangan ${safe(label)}">`
+      : '<div class="gap"></div>';
+  };
   const foundation = safe(settings.foundationName || "Nama Yayasan");
   const kitchen = safe(settings.kitchenName || "Nama SPPG / Dapur");
   const address = safe(settings.kitchenAddress || "Alamat SPPG");
@@ -4297,12 +5583,22 @@ function showSppPreview(data, isSample = false) {
     0,
   );
   const supplierRows = data.suppliers
-    .map(
-      (supplier, index) =>
-        `<tr><td class="center">${index + 1}</td><td>${safe(supplier.itemName)}</td><td class="number">${Number(supplier.quantity || 0).toLocaleString("id-ID")}</td><td class="center">${safe(supplier.unit)}</td><td class="number">Rp ${Number(supplier.unitPrice || 0).toLocaleString("id-ID")}</td><td class="number">Rp ${Number(supplier.amount || 0).toLocaleString("id-ID")}</td><td>${safe(supplier.accountNumber)}</td><td>${safe(supplier.bankName)}</td><td>${safe(supplier.supplierName)}</td></tr>`,
-    )
+    .map((supplier, index) => {
+      const supplierDetails = [
+        supplier.supplierName
+          ? `<b>${safe(supplier.supplierName)}</b>`
+          : "",
+        supplier.bankName ? `Bank: ${safe(supplier.bankName)}` : "",
+        supplier.accountNumber
+          ? `No. Rekening: ${safe(supplier.accountNumber)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("<br>");
+      return `<tr><td class="center">${index + 1}</td><td>${safe(supplier.itemName)}</td><td class="number">${Number(supplier.quantity || 0).toLocaleString("id-ID")}</td><td class="center">${safe(supplier.unit)}</td><td class="number">Rp ${Number(supplier.unitPrice || 0).toLocaleString("id-ID")}</td><td class="number">Rp ${Number(supplier.amount || 0).toLocaleString("id-ID")}</td><td>${supplierDetails || "-"}</td></tr>`;
+    })
     .join("");
-  const totalRow = `<tr class="sumrow"><td colspan="5" class="center"><b>JUMLAH</b></td><td class="number"><b>Rp ${total.toLocaleString("id-ID")}</b></td><td colspan="3"></td></tr>`;
+  const totalRow = `<tr class="sumrow"><td colspan="5" class="center"><b>JUMLAH</b></td><td class="number"><b>Rp ${total.toLocaleString("id-ID")}</b></td><td></td></tr>`;
   const attachments = normalizeSppAttachments(data.attachments);
   const productCollages = attachments.productLayouts.map(
     (group, index) =>
@@ -4329,12 +5625,14 @@ function showSppPreview(data, isSample = false) {
     "<br>",
   );
   const place = safe(settings.kitchenAddress || kitchen);
-  const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#e8edf2;color:#111;font:10px/1.45 Arial,sans-serif}.page{position:relative;width:210mm;min-height:297mm;margin:16px auto;padding:18mm 19mm;background:#fff;box-shadow:0 4px 20px #0002}.page-two{page-break-before:always}.kop{display:flex;align-items:center;justify-content:center;gap:12px;text-align:center;border-bottom:3px double #111;padding:0 0 9px}.logo{width:62px;height:62px;object-fit:contain;flex:none}.koptext{flex:1}.foundation{font-size:12px;font-weight:bold;text-transform:uppercase}.kitchen{font-size:12px;font-weight:bold;text-transform:uppercase;margin-top:2px}.address,.contact{font-size:9px}.doc-title{text-align:center;font-weight:bold;margin:10px 0 14px;font-size:11px}.letter-number{margin:-8px 0 9px;text-align:center;font-size:9px}.properties{margin:0 0 2px}.recipient{margin:0 0 12px}.intro{margin:0 0 8px;text-align:justify}.summary-title{margin:10px auto 0;width:68%;border:1px solid #111;background:#dbe7f8;text-align:center;font-weight:bold;padding:3px}.summary-subtitle{margin:0 auto;width:68%;border:1px solid #111;border-top:0;background:#dbe7f8;text-align:center;font-weight:bold;padding:3px}.summary-date{margin:0 auto 8px;width:68%;border:1px solid #111;border-top:0;background:#dbe7f8;text-align:center;padding:3px}table{width:100%;border-collapse:collapse;font-size:8px;table-layout:fixed}th,td{border:1px solid #111;padding:5px 4px;overflow-wrap:anywhere;vertical-align:middle}th{background:#c9ddf2;text-align:center;font-weight:bold}.number{text-align:right;white-space:nowrap}.center{text-align:center}.sumrow td{background:#dbe7f8}.closing{margin:12px 0 0;text-align:justify}.date{text-align:right;margin:8px 0}.signature-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center;margin-top:12px;font-size:9px}.signature{min-height:86px}.signature .gap{height:42px}.sign-name{font-weight:bold;text-decoration:underline}.head-sign{text-align:center;margin:4px auto 0;width:50%;font-size:9px}.head-sign .gap{height:44px}.page-heading{text-align:center;font-weight:bold;font-size:11px;margin:0 0 14px}.attachments{display:block}.attachment-sheet{break-inside:avoid;page-break-inside:avoid;min-height:238mm;padding:3mm 0}.attachment-sheet+.attachment-sheet{break-before:page;page-break-before:always}.attachment-sheet h3{text-align:center;font-size:11px;margin:0 0 8mm}.product-photo-grid{display:grid;gap:6mm;align-content:start}.product-photo-grid.layout-1,.product-photo-grid.layout-2{grid-template-columns:1fr}.product-photo-grid.layout-3,.product-photo-grid.layout-4{grid-template-columns:repeat(2,minmax(0,1fr))}.product-photo-grid.layout-5,.product-photo-grid.layout-6{grid-template-columns:repeat(3,minmax(0,1fr))}.product-photo-grid figure,.invoice-sheet figure{min-width:0;margin:0;border:1px solid #cbd5e1;padding:3mm;break-inside:avoid}.product-photo-grid img{display:block;width:100%;object-fit:contain}.product-photo-grid.layout-1 img{height:215mm}.product-photo-grid.layout-2 img{height:103mm}.product-photo-grid.layout-3 img,.product-photo-grid.layout-4 img{height:96mm}.product-photo-grid.layout-5 img,.product-photo-grid.layout-6 img{height:74mm}.invoice-sheet figure{height:232mm;display:flex;flex-direction:column;align-items:center;justify-content:center}.invoice-sheet img{display:block;width:100%;height:218mm;object-fit:contain}.attachment-sheet figcaption{margin-top:2mm;text-align:center;font-size:9px;overflow-wrap:anywhere}.empty-attachments{text-align:center;margin-top:30px;color:#666}.sample{position:absolute;right:19mm;top:6mm;font-size:8px;color:#94a3b8}@page{size:A4;margin:0}@media print{body{background:#fff}.page{width:210mm;min-height:297mm;margin:0;padding:18mm 19mm;box-shadow:none;page-break-after:always}.page:last-child{page-break-after:auto}.page-two.empty{display:none}.sample{display:none}}</style></head><body><main class="page">${isSample ? '<span class="sample">CONTOH TEMPLATE</span>' : ""}<header class="kop">${logoUrl ? `<img class="logo" src="${safe(logoUrl)}" alt="Logo">` : ""}<div class="koptext"><div class="foundation">${foundation}</div><div class="kitchen">${kitchen}</div><div class="address">${address}</div>${phone ? `<div class="contact">Telp. ${phone}</div>` : ""}</div></header><div class="doc-title">SURAT PERMINTAAN PEMBAYARAN</div><div class="letter-number">Nomor: ${safe(data.number)}</div><div class="properties">Sifat : ${safe(data.urgency)}<br>Perihal : ${safe(data.category)}</div><div class="recipient">Kepada Yth.<br><b>${safe(data.recipient)}</b>${recipientAddress ? `<br>${recipientAddress}` : ""}<br>Di Tempat</div><p class="intro">Sehubungan dengan pelaksanaan kegiatan Makan Bergizi Gratis tanggal ${safe(formatLetterDate(data.date))} di SPPG ${kitchen}, ${address}, maka kami mengajukan permintaan pembayaran dana belanja (kategori: ${safe(data.category)}). Biaya kepada pihak supplier sebagaimana rincian berikut:</p><div class="summary-title">REKAP BIAYA ${safe(data.category).toLocaleUpperCase("id-ID")}</div><div class="summary-subtitle">${kitchen.toLocaleUpperCase("id-ID")}</div><div class="summary-date">TANGGAL (${safe(formatLetterDate(data.date))})</div><table><thead><tr><th style="width:5%">NO</th><th style="width:18%">NAMA BARANG</th><th style="width:8%">QTY</th><th style="width:8%">SATUAN</th><th style="width:12%">HARGA SATUAN</th><th style="width:14%">TOTAL</th><th style="width:14%">NOMOR REKENING</th><th style="width:8%">NAMA BANK</th><th style="width:13%">NAMA SUPPLIER</th></tr></thead><tbody>${supplierRows}${totalRow}</tbody></table><p class="intro">Total pembayaran sebesar <b>Rp ${total.toLocaleString("id-ID")}</b> (<i>${safe(terbilangRupiah(total))}</i>). ${purpose}</p><p class="closing">Demikian surat permintaan pembayaran ini kami buat dan ajukan untuk digunakan sebagaimana mestinya. Atas perhatiannya kami ucapkan terima kasih.</p><p class="date">${place}, ${safe(formatLetterDate(data.date))}</p><div class="signature-grid"><div class="signature">Mengetahui,<br>PIC SPPG ${kitchen}<div class="gap"></div><div class="sign-name">${safe(data.picName)}</div></div><div class="signature">Akuntan SPPG ${kitchen}<div class="gap"></div><div class="sign-name">${safe(data.accountantName)}</div></div></div><div class="head-sign">Kepala SPPG ${kitchen}<div class="gap"></div><div class="sign-name">${safe(data.headName)}</div></div></main><section class="page page-two${hasAttachments ? "" : " empty"}"><div class="attachments">${attachmentsHtml}</div></section></body></html>`;
-  const frame = document.getElementById("sppPreviewFrame");
-  if (!frame) return;
+  const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#e8edf2;color:#111;font:10px/1.45 Arial,sans-serif}.page{position:relative;width:210mm;min-height:297mm;margin:16px auto;padding:18mm 19mm;background:#fff;box-shadow:0 4px 20px #0002}.page-two{page-break-before:always}.kop{display:flex;align-items:center;justify-content:center;gap:12px;text-align:center;border-bottom:3px double #111;padding:0 0 9px}.logo{width:62px;height:62px;object-fit:contain;flex:none}.koptext{flex:1}.foundation{font-size:12px;font-weight:bold;text-transform:uppercase}.kitchen{font-size:12px;font-weight:bold;text-transform:uppercase;margin-top:2px}.address,.contact{font-size:9px}.doc-title{text-align:center;font-weight:bold;margin:10px 0 14px;font-size:11px}.letter-number{margin:-8px 0 9px;text-align:center;font-size:9px}.properties{margin:0 0 2px}.recipient{margin:0 0 12px}.intro{margin:0 0 8px;text-align:justify}.summary-title{margin:10px auto 0;width:68%;border:1px solid #111;background:#dbe7f8;text-align:center;font-weight:bold;padding:3px}.summary-subtitle{margin:0 auto;width:68%;border:1px solid #111;border-top:0;background:#dbe7f8;text-align:center;font-weight:bold;padding:3px}.summary-date{margin:0 auto 8px;width:68%;border:1px solid #111;border-top:0;background:#dbe7f8;text-align:center;padding:3px}table{width:100%;border-collapse:collapse;font-size:8px;table-layout:fixed}th,td{border:1px solid #111;padding:5px 4px;overflow-wrap:anywhere;vertical-align:middle}th{background:#c9ddf2;text-align:center;font-weight:bold}.number{text-align:right;white-space:nowrap}.center{text-align:center}.sumrow td{background:#dbe7f8}.closing{margin:12px 0 0;text-align:justify}.date{text-align:right;margin:8px 0}.signature-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center;margin-top:12px;font-size:9px}.signature{min-height:86px}.signature .gap{height:42px}.signature-image{display:block;max-width:120px;width:auto;height:40px;object-fit:contain;margin:2px auto}.sign-name{font-weight:bold;text-decoration:underline}.head-sign{text-align:center;margin:4px auto 0;width:50%;font-size:9px}.head-sign .gap{height:44px}.page-heading{text-align:center;font-weight:bold;font-size:11px;margin:0 0 14px}.attachments{display:block}.attachment-sheet{break-inside:avoid;page-break-inside:avoid;min-height:238mm;padding:3mm 0}.attachment-sheet+.attachment-sheet{break-before:page;page-break-before:always}.attachment-sheet h3{text-align:center;font-size:11px;margin:0 0 8mm}.product-photo-grid{display:grid;gap:6mm;align-content:start}.product-photo-grid.layout-1,.product-photo-grid.layout-2{grid-template-columns:1fr}.product-photo-grid.layout-3,.product-photo-grid.layout-4{grid-template-columns:repeat(2,minmax(0,1fr))}.product-photo-grid.layout-5,.product-photo-grid.layout-6{grid-template-columns:repeat(3,minmax(0,1fr))}.product-photo-grid figure,.invoice-sheet figure{min-width:0;margin:0;border:1px solid #cbd5e1;padding:3mm;break-inside:avoid}.product-photo-grid img{display:block;width:100%;object-fit:contain}.product-photo-grid.layout-1 img{height:215mm}.product-photo-grid.layout-2 img{height:103mm}.product-photo-grid.layout-3 img,.product-photo-grid.layout-4 img{height:96mm}.product-photo-grid.layout-5 img,.product-photo-grid.layout-6 img{height:74mm}.invoice-sheet figure{height:232mm;display:flex;flex-direction:column;align-items:center;justify-content:center}.invoice-sheet img{display:block;width:100%;height:218mm;object-fit:contain}.attachment-sheet figcaption{margin-top:2mm;text-align:center;font-size:9px;overflow-wrap:anywhere}.empty-attachments{text-align:center;margin-top:30px;color:#666}.sample{position:absolute;right:19mm;top:6mm;font-size:8px;color:#94a3b8}@page{size:A4;margin:0}@media print{body{background:#fff}.page{width:210mm;min-height:297mm;margin:0;padding:18mm 19mm;box-shadow:none;page-break-after:always}.page:last-child{page-break-after:auto}.page-two.empty{display:none}.sample{display:none}}</style></head><body><main class="page">${isSample ? '<span class="sample">CONTOH TEMPLATE</span>' : ""}<header class="kop">${logoUrl ? `<img class="logo" src="${safe(logoUrl)}" alt="Logo">` : ""}<div class="koptext"><div class="foundation">${foundation}</div><div class="kitchen">${kitchen}</div><div class="address">${address}</div>${phone ? `<div class="contact">Telp. ${phone}</div>` : ""}</div></header><div class="doc-title">SURAT PERMINTAAN PEMBAYARAN</div><div class="letter-number">Nomor: ${safe(data.number)}</div><div class="properties">Sifat : ${safe(data.urgency)}<br>Perihal : ${safe(data.category)}</div><div class="recipient">Kepada Yth.<br><b>${safe(data.recipient)}</b>${recipientAddress ? `<br>${recipientAddress}` : ""}<br>Di Tempat</div><p class="intro">Sehubungan dengan pelaksanaan kegiatan Makan Bergizi Gratis tanggal ${safe(formatLetterDate(data.date))} di SPPG ${kitchen}, ${address}, maka kami mengajukan permintaan pembayaran dana belanja (kategori: ${safe(data.category)}). Biaya kepada pihak supplier sebagaimana rincian berikut:</p><div class="summary-title">REKAP BIAYA ${safe(data.category).toLocaleUpperCase("id-ID")}</div><div class="summary-subtitle">${kitchen.toLocaleUpperCase("id-ID")}</div><div class="summary-date">TANGGAL (${safe(formatLetterDate(data.date))})</div><table><thead><tr><th style="width:5%">NO</th><th style="width:18%">NAMA BARANG</th><th style="width:8%">QTY</th><th style="width:8%">SATUAN</th><th style="width:12%">HARGA SATUAN</th><th style="width:14%">TOTAL</th><th style="width:14%">NOMOR REKENING</th><th style="width:8%">NAMA BANK</th><th style="width:13%">NAMA SUPPLIER</th></tr></thead><tbody>${supplierRows}${totalRow}</tbody></table><p class="intro">Total pembayaran sebesar <b>Rp ${total.toLocaleString("id-ID")}</b> (<i>${safe(terbilangRupiah(total))}</i>). ${purpose}</p><p class="closing">Demikian surat permintaan pembayaran ini kami buat dan ajukan untuk digunakan sebagaimana mestinya. Atas perhatiannya kami ucapkan terima kasih.</p><p class="date">${place}, ${safe(formatLetterDate(data.date))}</p><div class="signature-grid"><div class="signature">Mengetahui,<br>PIC SPPG ${kitchen}${signatureImage("sppPicSignatureDataUrl", "PIC SPPG")}<div class="sign-name">${safe(data.picName)}</div></div><div class="signature">Akuntan SPPG ${kitchen}${signatureImage("sppAccountantSignatureDataUrl", "Akuntan")}<div class="sign-name">${safe(data.accountantName)}</div></div></div><div class="head-sign">Kepala SPPG ${kitchen}${signatureImage("sppHeadSignatureDataUrl", "Kepala SPPG")}<div class="sign-name">${safe(data.headName)}</div></div></main><section class="page page-two${hasAttachments ? "" : " empty"}"><div class="attachments">${attachmentsHtml}</div></section></body></html>`;
   const itemCategoryLabel =
     data.itemCategory === "operasional" ? "Operasional" : "Bahan Baku";
-  frame.srcdoc = html
+  previewFrame.srcdoc = html
+    .replace(
+      '<th style="width:14%">NOMOR REKENING</th><th style="width:8%">NAMA BANK</th><th style="width:13%">NAMA SUPPLIER</th>',
+      '<th style="width:35%">SUPPLIER / BANK / REKENING</th>',
+    )
     .replace(
       `Perihal : ${safe(data.category)}`,
       `Jenis barang : ${itemCategoryLabel}<br>Perihal : ${safe(data.category)}`,
@@ -4383,10 +5681,22 @@ function showSppPreview(data, isSample = false) {
   document.getElementById("sppPreviewModal").classList.add("flex");
 }
 
+window.updateSppLetterNumberPreview = function () {
+  if (sppEditingLetterId || sppNewLetterNumber) return;
+  const dateInput = document.getElementById("sppLetterDate");
+  const numberInput = document.getElementById("sppLetterNumber");
+  if (!numberInput) return;
+  numberInput.value = getNextSppLetterNumberPreview(
+    dateInput?.value || getLocalDateString(),
+  );
+};
+
 window.openSppForm = function () {
   const form = document.querySelector("#sppFormModal form");
   form?.reset();
   sppEditingLetterId = "";
+  sppNewLetterNumber = "";
+  sppNewLetterNumberDate = "";
   document.getElementById("sppLetterId").value = "";
   document.getElementById("sppFormTitle").textContent =
     "Buat Surat Permintaan Pembayaran";
@@ -4395,6 +5705,9 @@ window.openSppForm = function () {
     submitButton.innerHTML =
       '<i class="fa-solid fa-eye mr-1"></i>Simpan &amp; Pratinjau';
   const today = getLocalDateString();
+  sppNewLetterRef = createPaymentLetterDraft("surat_permintaan_pembayaran").ref;
+  document.getElementById("sppLetterNumber").value =
+    getPaymentLetterNumber("surat_permintaan_pembayaran", sppNewLetterRef);
   sppProductPhotoLayouts = [];
   sppInvoicePhotos = [];
   sppProductPhotoLayout = 1;
@@ -4407,6 +5720,7 @@ window.openSppForm = function () {
   document.getElementById("sppSupplierRows").innerHTML = "";
   window.setSppItemCategory("bahan_baku");
   document.getElementById("sppLetterDate").value = today;
+  window.updateSppLetterNumberPreview();
   document.getElementById("sppBulkItemDate").value = today;
   window.addSppSupplierRow();
   document
@@ -4425,17 +5739,27 @@ window.openSppForm = function () {
   window.loadSppDatabaseProductPhotos();
 };
 
-window.editSavedSppLetter = function (letterId) {
+window.editSavedSppLetter = async function (letterId) {
   const letter = (window.appState.sppLetters || []).find(
     (entry) => String(entry.id) === String(letterId),
   );
   if (!letter) return showToast("Surat tidak ditemukan", "error");
 
+  let savedAttachments;
+  try {
+    savedAttachments = await loadSppAttachmentsFromDrive(letter.attachments);
+  } catch (error) {
+    showToast(error.message || "Lampiran Google Drive gagal dimuat", "error");
+    return;
+  }
   window.openSppForm();
   window.setSppItemCategory(
     letter.itemCategory === "operasional" ? "operasional" : "bahan_baku",
   );
   sppEditingLetterId = String(letter.id);
+  sppNewLetterRef = null;
+  sppNewLetterNumber = "";
+  sppNewLetterNumberDate = "";
   document.getElementById("sppLetterId").value = sppEditingLetterId;
   document.getElementById("sppFormTitle").textContent =
     "Edit Surat Permintaan Pembayaran";
@@ -4446,7 +5770,9 @@ window.editSavedSppLetter = function (letterId) {
     submitButton.innerHTML =
       '<i class="fa-solid fa-floppy-disk mr-1"></i>Simpan Perubahan &amp; Pratinjau';
 
-  document.getElementById("sppLetterNumber").value = letter.number || "";
+  document.getElementById("sppLetterNumber").value =
+    letter.number ||
+    getNextSppLetterNumberPreview(letter.date || getLocalDateString());
   document.getElementById("sppLetterDate").value = letter.date || "";
   document.getElementById("sppUrgency").value = letter.urgency || "Segera";
   document.getElementById("sppRecipient").value = letter.recipient || "";
@@ -4466,7 +5792,6 @@ window.editSavedSppLetter = function (letterId) {
     });
   });
 
-  const savedAttachments = normalizeSppAttachments(letter.attachments);
   sppProductPhotoLayouts = savedAttachments.productLayouts.map((group) => ({
     layout: group.layout,
     photos: [...group.photos],
@@ -4484,6 +5809,9 @@ window.closeSppForm = function () {
   const modal = document.getElementById("sppFormModal");
   modal?.classList.add("hidden");
   modal?.classList.remove("flex");
+  sppNewLetterNumber = "";
+  sppNewLetterNumberDate = "";
+  sppNewLetterRef = null;
 };
 
 window.closeSppPreview = function () {
@@ -4493,11 +5821,13 @@ window.closeSppPreview = function () {
 };
 
 window.printSppPreview = function () {
-  const frame = document.getElementById("sppPreviewFrame");
-  if (!frame?.contentWindow)
+  const previewFrame = document.getElementById("sppPreviewFrame");
+  if (!previewFrame?.contentWindow)
     return showToast("Pratinjau surat belum siap", "error");
-  frame.contentWindow.focus();
-  frame.contentWindow.print();
+  if (previewFrame.dataset.bastReady === "false")
+    return showToast("Pratinjau PDF masih diproses, tunggu sebentar", "error");
+  previewFrame.contentWindow.focus();
+  previewFrame.contentWindow.print();
 };
 
 window.previewSppTemplate = function () {
@@ -4541,8 +5871,17 @@ window.previewSppTemplate = function () {
   );
 };
 
-window.generateSppLetter = function (event) {
+window.generateSppLetter = async function (event) {
   event.preventDefault();
+  if (!sppEditingLetterId && !window.appState.sppLettersLoaded)
+    return showToast(
+      "Data nomor surat masih dimuat. Coba simpan kembali sebentar lagi.",
+      "error",
+    );
+  if (!sppEditingLetterId && !sppNewLetterRef)
+    sppNewLetterRef = createPaymentLetterDraft("surat_permintaan_pembayaran").ref;
+  if (!sppEditingLetterId && !sppNewLetterNumber)
+    window.updateSppLetterNumberPreview();
   const savedSettings = getSppHeaderSettings();
   const data = {
     number: document.getElementById("sppLetterNumber").value.trim(),
@@ -4603,6 +5942,10 @@ window.generateSppLetter = function (event) {
       kitchenName: savedSettings.kitchenName || "",
       kitchenAddress: savedSettings.kitchenAddress || "",
       kitchenPhone: savedSettings.kitchenPhone || "",
+      sppPicSignatureDataUrl: savedSettings.sppPicSignatureDataUrl || "",
+      sppAccountantSignatureDataUrl:
+        savedSettings.sppAccountantSignatureDataUrl || "",
+      sppHeadSignatureDataUrl: savedSettings.sppHeadSignatureDataUrl || "",
     },
   };
   if (!data.picName || !data.accountantName || !data.headName)
@@ -4643,29 +5986,8 @@ window.generateSppLetter = function (event) {
       `Layout foto barang ${incompleteLayout.layout} harus berisi tepat ${incompleteLayout.layout} foto sebelum disimpan`,
       "error",
     );
-  const allAttachments = [
-    ...data.attachments.productLayouts.flatMap((group) => group.photos),
-    ...data.attachments.invoicePhotos,
-  ];
-  if (
-    allAttachments.reduce(
-      (sum, photo) => sum + String(photo.dataUrl || "").length,
-      0,
-    ) >
-    780 * 1024
-  ) {
-    return showToast(
-      "Total ukuran foto barang dan nota terlalu besar untuk disimpan. Kurangi jumlah atau ukuran fotonya.",
-      "error",
-    );
-  }
   const submitButton = document.querySelector(
     "#sppFormModal form button[type='submit']",
-  );
-  setButtonLoading(
-    submitButton,
-    true,
-    sppEditingLetterId ? "Menyimpan perubahan..." : "Menyimpan surat...",
   );
   const total = data.suppliers.reduce(
     (sum, supplier) => sum + Number(supplier.amount || 0),
@@ -4679,51 +6001,114 @@ window.generateSppLetter = function (event) {
     : null;
   const letterRef = sppEditingLetterId
     ? doc(db, "payment_letters", sppEditingLetterId)
-    : doc(collection(db, "payment_letters"));
-  const savedLetter = {
-    ...data,
-    type: "surat_permintaan_pembayaran",
-    total,
-    createdAt: existingLetter?.createdAt || now,
-    updatedAt: now,
-    createdByEmail:
-      existingLetter?.createdByEmail || window.appState.user?.email || "",
-    createdByName:
-      existingLetter?.createdByName ||
-      window.appState.user?.displayName ||
-      window.appState.user?.email ||
-      "",
-  };
-  setDoc(letterRef, savedLetter)
-    .then(() => {
-      savedLetter.id = letterRef.id;
-      const nextLetters = new Map(
-        (window.appState.sppLetters || []).map((letter) => [
-          String(letter.id),
-          letter,
-        ]),
-      );
-      nextLetters.set(String(letterRef.id), savedLetter);
-      window.appState.sppLetters = [...nextLetters.values()];
-      window.appState.sppLettersLoaded = true;
-      renderSppLetters();
-      sppEditingLetterId = "";
-      closeSppForm();
-      showSppPreview(savedLetter);
-      showToast(
-        existingLetter
-          ? "Perubahan surat berhasil disimpan"
-          : "Surat berhasil disimpan dan masuk ke tabel riwayat",
-        "success",
-      );
-    })
-    .catch((error) =>
-      showToast(error.message || "Surat gagal disimpan ke Firebase", "error"),
-    )
-    .finally(() => setButtonLoading(submitButton, false));
+    : sppNewLetterRef || createPaymentLetterDraft("surat_permintaan_pembayaran").ref;
+  const previewAttachments = data.attachments;
+  const uploadedIds = [];
+  let uploadAccessToken = "";
+  let firestoreSaved = false;
+  try {
+    const newPhotoCount = getSppAttachmentPhotos(
+      normalizeSppAttachments(data.attachments),
+    ).filter(
+      (photo) =>
+        !photo.driveFileId &&
+        /^(?:data:image\/|https?:\/\/)/i.test(String(photo.dataUrl || "")),
+    ).length;
+    setButtonLoading(
+      submitButton,
+      true,
+      newPhotoCount ? "Menyiapkan foto ke Google Drive..." : "Menyimpan surat...",
+    );
+    const updateLoadingLabel = (label) => {
+      if (submitButton)
+        submitButton.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>${label}</span>`;
+    };
+    const savedAttachments = await saveSppAttachmentsToDrive(
+      data.attachments,
+      (completed, count) => {
+        updateLoadingLabel(`Mengunggah foto ke Drive ${completed}/${count}...`);
+      },
+      uploadedIds,
+    );
+    uploadAccessToken = window.appState.driveAccessToken || "";
+    updateLoadingLabel(
+      sppEditingLetterId ? "Menyimpan perubahan..." : "Menyimpan surat...",
+    );
+    if (!sppEditingLetterId) {
+      if (!sppNewLetterNumber || sppNewLetterNumberDate !== data.date) {
+        sppNewLetterNumber = await reserveSppLetterNumber(data.date);
+        sppNewLetterNumberDate = data.date;
+      }
+      data.number = sppNewLetterNumber;
+      document.getElementById("sppLetterNumber").value = sppNewLetterNumber;
+    }
+    const savedLetter = {
+      ...data,
+      attachments: savedAttachments,
+      number:
+        data.number ||
+        getPaymentLetterNumber("surat_permintaan_pembayaran", letterRef),
+      type: "surat_permintaan_pembayaran",
+      total,
+      createdAt: existingLetter?.createdAt || now,
+      updatedAt: now,
+      createdByEmail:
+        existingLetter?.createdByEmail || window.appState.user?.email || "",
+      createdByName:
+        existingLetter?.createdByName ||
+        window.appState.user?.displayName ||
+        window.appState.user?.email ||
+        "",
+    };
+    await setDoc(letterRef, savedLetter);
+    firestoreSaved = true;
+    savedLetter.id = letterRef.id;
+    const nextLetters = new Map(
+      (window.appState.sppLetters || []).map((letter) => [
+        String(letter.id),
+        letter,
+      ]),
+    );
+    nextLetters.set(String(letterRef.id), savedLetter);
+    window.appState.sppLetters = [...nextLetters.values()];
+    window.appState.sppLettersLoaded = true;
+    renderSppLetters();
+    sppEditingLetterId = "";
+    sppNewLetterRef = null;
+    sppNewLetterNumber = "";
+    sppNewLetterNumberDate = "";
+    closeSppForm();
+    showSppPreview({ ...savedLetter, attachments: previewAttachments });
+    showToast(
+      existingLetter
+        ? "Perubahan surat berhasil disimpan"
+        : "Surat berhasil disimpan dan foto asli tersimpan di Google Drive",
+      "success",
+    );
+  } catch (error) {
+    const cleanupToken =
+      uploadAccessToken || window.appState.driveAccessToken || "";
+    const failedCleanup = !firestoreSaved && uploadedIds.length
+      ? cleanupToken
+        ? await trashSppDriveFiles(uploadedIds, cleanupToken)
+        : uploadedIds
+      : [];
+    const cleanupMessage = failedCleanup.length
+      ? ` ${failedCleanup.length} foto yang gagal disimpan belum dapat dibersihkan dari Drive.`
+      : "";
+    showToast(
+      firestoreSaved
+        ? `Surat berhasil disimpan, tetapi tampilan setelah penyimpanan gagal: ${error.message || "terjadi kesalahan"}.`
+        : `${error.message || "Surat gagal disimpan"}${cleanupMessage}`,
+      "error",
+    );
+  } finally {
+    setButtonLoading(submitButton, false);
+  }
 };
 
 window.openStockItemModal = function () {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   const form = document.getElementById("formStockItem");
   form?.reset();
   const date = document.getElementById("stockItemOpeningDate");
@@ -4738,6 +6123,7 @@ window.closeStockItemModal = function () {
 };
 
 window.saveStockItem = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   event.preventDefault();
   const name = document.getElementById("stockItemName").value.trim();
   const unit = document.getElementById("stockItemUnit").value.trim();
@@ -4803,6 +6189,7 @@ window.saveStockItem = async function (event) {
 };
 
 window.openStockMinimum = function (itemId) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   const item = window.appState.inventoryItems.find(
     (entry) => String(entry.id) === String(itemId),
   );
@@ -4819,6 +6206,7 @@ window.openStockMinimum = function (itemId) {
 };
 
 window.saveStockMinimum = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   event.preventDefault();
   const itemId = document.getElementById("stockMinimumItemId").value;
   const item = window.appState.inventoryItems.find(
@@ -4861,6 +6249,7 @@ window.saveStockMinimum = async function (event) {
 };
 
 window.openStockUpdate = function (itemId) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   const item = window.appState.inventoryItems.find(
     (entry) => String(entry.id) === String(itemId),
   );
@@ -5007,6 +6396,7 @@ window.openStocktakeReport = function () {
 };
 
 window.openStocktake = function (itemId) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   const item = window.appState.inventoryItems.find(
     (entry) => String(entry.id) === String(itemId),
   );
@@ -5057,6 +6447,7 @@ window.updateStocktakeDifference = function () {
 };
 
 window.submitStocktake = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   event.preventDefault();
   const itemId = document.getElementById("stocktakeItemId").value;
   const item = window.appState.inventoryItems.find(
@@ -5124,6 +6515,7 @@ window.submitStocktake = async function (event) {
 };
 
 window.submitStockUpdate = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   event.preventDefault();
   const itemId = document.getElementById("stockUpdateItemId").value;
   const item = window.appState.inventoryItems.find(
@@ -5288,7 +6680,7 @@ window.exportBarangReport = function () {
     "Kebutuhan",
     "Datang",
     "Status Admin",
-    "Status Super Admin",
+    "Status Pengelola",
   ];
   const escapeCell = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
   const rows = filtered.map((item) => [
@@ -5513,15 +6905,15 @@ window.downloadRab = function (event) {
   let porsiKecil = 0;
   activePMs.forEach((pm) => {
     if (pm.jenis === "SD") {
-      porsiBesar += Number(pm.kelas46 || 0) + Number(pm.guruTendik || 0);
+      porsiBesar += getPorsiBesarPM(pm);
       porsiKecil += Number(pm.kelas13 || 0);
     } else if (pm.jenis === "B3") {
-      porsiBesar += Number(pm.bumil || 0) + Number(pm.busui || 0);
+      porsiBesar += getPorsiBesarPM(pm);
       porsiKecil += Number(pm.balita || 0);
     } else if (["SMP", "SMA"].includes(pm.jenis)) {
-      porsiBesar += Number(pm.target || 0) + Number(pm.guruTendik || 0);
+      porsiBesar += getPorsiBesarPM(pm);
     } else if (pm.jenis === "TK") {
-      porsiBesar += Number(pm.guruTendik || 0);
+      porsiBesar += getPorsiBesarPM(pm);
       porsiKecil += Number(pm.target || 0);
     }
   });
@@ -5574,6 +6966,7 @@ window.downloadRab = function (event) {
           recipientType: "Siswa kelas 4-6 / Guru-Tendik",
           count: Number(pm.kelas46 || 0) + Number(pm.guruTendik || 0),
         },
+        { size: "Besar", recipientType: "Sampel sekolah", count: getPorsiSampelPM(pm) },
         {
           size: "Kecil",
           recipientType: "Siswa kelas 1-3",
@@ -5587,6 +6980,7 @@ window.downloadRab = function (event) {
           recipientType: "B3 - Bumil/Busui",
           count: Number(pm.bumil || 0) + Number(pm.busui || 0),
         },
+        { size: "Besar", recipientType: "Sampel Posyandu", count: getPorsiSampelPM(pm) },
         {
           size: "Kecil",
           recipientType: "B3 - Balita",
@@ -5600,6 +6994,7 @@ window.downloadRab = function (event) {
           recipientType: "Guru/Tendik",
           count: Number(pm.guruTendik || 0),
         },
+        { size: "Besar", recipientType: "Sampel sekolah", count: getPorsiSampelPM(pm) },
         {
           size: "Kecil",
           recipientType: "Siswa TK",
@@ -5612,6 +7007,7 @@ window.downloadRab = function (event) {
         recipientType: "Siswa/Guru-Tendik",
         count: Number(pm.target || 0) + Number(pm.guruTendik || 0),
       },
+      { size: "Besar", recipientType: "Sampel sekolah", count: getPorsiSampelPM(pm) },
     ];
   };
   const pmRows =
@@ -5704,6 +7100,8 @@ window.downloadRab = function (event) {
 function renderSupplierTable() {
   const tbody = document.getElementById("supplierTableBody");
   if (!tbody) return;
+  const canManage = canEditOperationalData();
+  document.querySelector('button[onclick="openModalSupplier()"]')?.classList.toggle("hidden", !canManage);
 
   if (!window.appState.suppliersLoaded) {
     tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center"><span class="inline-flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-700"><i class="fa-solid fa-spinner fa-spin"></i>Memuat data supplier dari Firebase...</span></td></tr>`;
@@ -5732,12 +7130,14 @@ function renderSupplierTable() {
             </div>
           </td>
           <td class="py-3.5 px-5 text-right space-x-1">
+            ${canManage ? `
             <button onclick="editSupplier('${sup.id}')" class="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Edit Supplier">
               <i class="fa-solid fa-pen-to-square"></i>
             </button>
             <button onclick="promptDelete('supplier', '${sup.id}', '${sup.nama}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Hapus Supplier">
               <i class="fa-solid fa-trash-can"></i>
             </button>
+            ` : ""}
           </td>
         </tr>
       `,
@@ -5779,6 +7179,7 @@ window.handleMenuPhotoChange = async function (input) {
     return;
   }
   const requestVersion = ++menuPhotoRequestVersion;
+  menuPhotoProcessing = true;
   const status = document.getElementById("menuPhotoStatus");
   if (status)
     status.innerHTML =
@@ -5786,9 +7187,11 @@ window.handleMenuPhotoChange = async function (input) {
   try {
     const compressed = await compressArrivalPhoto(file);
     if (requestVersion !== menuPhotoRequestVersion) return;
+    menuPhotoProcessing = false;
     updateMenuPhotoPreview(compressed.dataUrl, compressed.sizeBytes);
   } catch (error) {
     if (requestVersion !== menuPhotoRequestVersion) return;
+    menuPhotoProcessing = false;
     input.value = "";
     if (status)
       status.textContent = error.message || "Foto menu gagal diproses.";
@@ -5798,34 +7201,315 @@ window.handleMenuPhotoChange = async function (input) {
 
 window.removeMenuPhoto = function () {
   menuPhotoRequestVersion += 1;
+  menuPhotoProcessing = false;
   const input = document.getElementById("menuFoto");
   if (input) input.value = "";
   updateMenuPhotoPreview("", 0, true);
 };
+
+function updateMenuSmallPhotoPreview(dataUrl = "", sizeBytes = 0, removed = false) {
+  menuSmallPhotoDataUrl = dataUrl;
+  menuSmallPhotoSizeBytes = Number(sizeBytes) || 0;
+  menuSmallPhotoRemoved = removed;
+  const preview = document.getElementById("menuPhotoSmallPreview");
+  const removeButton = document.getElementById("menuPhotoSmallRemove");
+  const status = document.getElementById("menuPhotoSmallStatus");
+  if (preview) {
+    preview.src = dataUrl;
+    preview.classList.toggle("hidden", !dataUrl);
+  }
+  removeButton?.classList.toggle("hidden", !dataUrl);
+  if (status) {
+    status.textContent = dataUrl
+      ? `Foto siap disimpan (${Math.max(1, Math.ceil(menuSmallPhotoSizeBytes / 1024))} KB).`
+      : removed
+        ? "Foto porsi kecil akan dihapus saat menu disimpan."
+        : "JPG, PNG, atau WebP. Foto dikompres otomatis.";
+  }
+}
+
+window.handleMenuSmallPhotoChange = async function (input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    input.value = "";
+    showToast("Pilih foto porsi kecil dalam format JPG, PNG, atau WebP.", "error");
+    return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    input.value = "";
+    showToast("Ukuran foto asli maksimal 20 MB.", "error");
+    return;
+  }
+  const requestVersion = ++menuSmallPhotoRequestVersion;
+  menuSmallPhotoProcessing = true;
+  const status = document.getElementById("menuPhotoSmallStatus");
+  if (status) {
+    status.innerHTML =
+      '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Mengompres foto porsi kecil...';
+  }
+  try {
+    const compressed = await compressArrivalPhoto(file, {
+      maxDimension: 1000,
+      maxBytes: 170 * 1024,
+    });
+    if (requestVersion !== menuSmallPhotoRequestVersion) return;
+    menuSmallPhotoProcessing = false;
+    updateMenuSmallPhotoPreview(compressed.dataUrl, compressed.sizeBytes);
+  } catch (error) {
+    if (requestVersion !== menuSmallPhotoRequestVersion) return;
+    menuSmallPhotoProcessing = false;
+    input.value = "";
+    if (status) status.textContent = error.message || "Foto gagal diproses.";
+    showToast(error.message || "Foto gagal diproses.", "error");
+  }
+};
+
+window.removeMenuSmallPhoto = function () {
+  menuSmallPhotoRequestVersion += 1;
+  menuSmallPhotoProcessing = false;
+  const input = document.getElementById("menuFotoKecil");
+  if (input) input.value = "";
+  updateMenuSmallPhotoPreview("", 0, true);
+};
+
+function updatePurchaseOrderPortionPhotoPreview(portion) {
+  const state = purchaseOrderPortionPhotos[portion];
+  if (!state) return;
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const preview = document.getElementById(`purchaseOrderPhoto${suffix}Preview`);
+  const removeButton = document.getElementById(`purchaseOrderPhoto${suffix}Remove`);
+  const status = document.getElementById(`purchaseOrderPhoto${suffix}Status`);
+  if (preview) {
+    preview.src = state.dataUrl;
+    preview.classList.toggle("hidden", !state.dataUrl);
+  }
+  removeButton?.classList.toggle("hidden", !state.dataUrl);
+  if (status) {
+    status.textContent = state.dataUrl
+      ? `Foto siap disimpan (${Math.max(1, Math.ceil(state.sizeBytes / 1024))} KB).`
+      : state.removed
+        ? "Foto akan dihapus saat menu disimpan."
+        : "JPG, PNG, atau WebP; foto dikompres agar aman disimpan di Firebase.";
+  }
+}
+
+function resetPurchaseOrderPortionPhotos(menu = null) {
+  for (const portion of ["besar", "kecil"]) {
+    const state = purchaseOrderPortionPhotos[portion];
+    state.requestVersion += 1;
+    state.removed = false;
+    state.processing = false;
+    const suffix = portion === "besar" ? "Besar" : "Kecil";
+    const input = document.getElementById(`purchaseOrderFoto${suffix}`);
+    if (input) input.value = "";
+    state.dataUrl =
+      portion === "besar"
+        ? menu?.fotoPorsiBesar || menu?.fotoMenu || ""
+        : menu?.fotoPorsiKecil || "";
+    state.sizeBytes =
+      portion === "besar"
+        ? Number(menu?.fotoPorsiBesarSizeBytes || menu?.fotoMenuSizeBytes || 0)
+        : Number(menu?.fotoPorsiKecilSizeBytes || 0);
+    updatePurchaseOrderPortionPhotoPreview(portion);
+  }
+}
+
+window.handlePurchaseOrderPortionPhotoChange = async function (input, portion) {
+  const state = purchaseOrderPortionPhotos[portion];
+  if (!state) return showToast("Jenis foto porsi tidak valid.", "error");
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    input.value = "";
+    showToast("Pilih foto JPG, PNG, atau WebP.", "error");
+    return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    input.value = "";
+    showToast("Ukuran foto asli maksimal 20 MB.", "error");
+    return;
+  }
+  const requestVersion = ++state.requestVersion;
+  state.processing = true;
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const status = document.getElementById(`purchaseOrderPhoto${suffix}Status`);
+  if (status) {
+    status.innerHTML =
+      '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Mengompres foto...';
+  }
+  try {
+    const compressed = await compressArrivalPhoto(file, {
+      maxDimension: 1000,
+      maxBytes: 170 * 1024,
+    });
+    if (requestVersion !== state.requestVersion) return;
+    state.dataUrl = compressed.dataUrl;
+    state.sizeBytes = compressed.sizeBytes;
+    state.removed = false;
+    state.processing = false;
+    updatePurchaseOrderPortionPhotoPreview(portion);
+  } catch (error) {
+    if (requestVersion !== state.requestVersion) return;
+    state.processing = false;
+    input.value = "";
+    if (status) status.textContent = error.message || "Foto gagal diproses.";
+    showToast(error.message || "Foto gagal diproses.", "error");
+  }
+};
+
+window.removePurchaseOrderPortionPhoto = function (portion) {
+  const state = purchaseOrderPortionPhotos[portion];
+  if (!state) return;
+  state.requestVersion += 1;
+  state.dataUrl = "";
+  state.sizeBytes = 0;
+  state.removed = true;
+  state.processing = false;
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const input = document.getElementById(`purchaseOrderFoto${suffix}`);
+  if (input) input.value = "";
+  updatePurchaseOrderPortionPhotoPreview(portion);
+};
+
+function renderMenuPMSummary() {
+  const container = document.getElementById("menuPMSummaryCards");
+  const dateInput = document.getElementById("menuPMDate");
+  if (!container || !dateInput) return;
+
+  const today = getLocalDateString();
+  if (!dateInput.value) dateInput.value = today;
+  const date = dateInput.value;
+  if (!date) return;
+
+  if (
+    !window.appState.pmsLoaded ||
+    (date !== today && !window.appState.pmDailyHistoryLoaded)
+  ) {
+    container.innerHTML = `<div class="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-500 sm:col-span-2 xl:col-span-4" role="status"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat ringkasan PM...</div>`;
+    return;
+  }
+
+  if (date === today && window.appState.pmsError) {
+    container.innerHTML = `<div class="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 sm:col-span-2 xl:col-span-4" role="alert">${escapeHtml(window.appState.pmsError)}</div>`;
+    return;
+  }
+
+  if (date !== today && window.appState.pmDailyHistoryError) {
+    container.innerHTML = `<div class="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 sm:col-span-2 xl:col-span-4" role="alert">${escapeHtml(window.appState.pmDailyHistoryError)}</div>`;
+    return;
+  }
+
+  const record =
+    date === today
+      ? buildDailyPMSnapshot(window.appState.pms, date)
+      : (window.appState.pmDailyHistory || []).find(
+          (item) => String(item.date || item.id) === date,
+        );
+  const hasRecord = Boolean(record);
+  const sampleCount = hasRecord
+    ? Number(
+        record.totalSampel ??
+          (record.pmDetails || []).reduce(
+            (total, item) => total + Number(item.jumlahSampel || 0),
+            0,
+          ),
+      )
+    : null;
+  const cards = [
+    {
+      label: "Total Penerima Manfaat",
+      value: hasRecord ? Number(record.totalPenerima || 0) : null,
+      icon: "fa-users",
+      color: "sky",
+      note: "Tidak termasuk porsi sampel",
+    },
+    {
+      label: "Total Porsi Besar",
+      value: hasRecord ? Number(record.porsiBesar || 0) : null,
+      icon: "fa-bowl-food",
+      color: "emerald",
+      note: "Sudah termasuk sampel",
+    },
+    {
+      label: "Total Porsi Kecil",
+      value: hasRecord ? Number(record.porsiKecil || 0) : null,
+      icon: "fa-utensils",
+      color: "indigo",
+      note: "Balita, TK, dan SD kelas 1-3",
+    },
+    {
+      label: "Sampel",
+      value: sampleCount,
+      icon: "fa-vial",
+      color: "violet",
+      note: "2 per sekolah; 1 per Posyandu/B3",
+    },
+  ];
+  const colorClasses = {
+    sky: "border-sky-100 text-sky-700 bg-sky-50",
+    emerald: "border-emerald-100 text-emerald-700 bg-emerald-50",
+    indigo: "border-indigo-100 text-indigo-700 bg-indigo-50",
+    violet: "border-violet-100 text-violet-700 bg-violet-50",
+  };
+  const selectedDateLabel = new Date(`${date}T00:00:00`).toLocaleDateString(
+    "id-ID",
+    { dateStyle: "long" },
+  );
+  const status = hasRecord
+    ? `Data untuk ${selectedDateLabel}`
+    : `Belum ada rekap PM tersimpan untuk ${selectedDateLabel}.`;
+
+  container.innerHTML = `${cards
+    .map(
+      (card) => `
+        <article class="rounded-xl border ${colorClasses[card.color]} p-4">
+          <div class="flex items-center justify-between gap-3">
+            <p class="text-[11px] font-bold uppercase tracking-wide text-slate-500">${card.label}</p>
+            <span class="flex h-9 w-9 items-center justify-center rounded-lg ${colorClasses[card.color]}"><i class="fa-solid ${card.icon}"></i></span>
+          </div>
+          <p class="mt-3 text-2xl font-extrabold text-slate-800">${card.value === null ? "-" : card.value.toLocaleString("id-ID")}</p>
+          <p class="mt-1 text-[10px] text-slate-500">${card.note}</p>
+        </article>`,
+    )
+    .join("")}
+    <p class="text-[11px] ${hasRecord ? "text-slate-400" : "text-amber-700"} sm:col-span-2 xl:col-span-4" role="status">${status}</p>`;
+}
+
+window.renderMenuPMSummary = renderMenuPMSummary;
 
 function renderMenuTable() {
   const tbody = document.getElementById("menuTableBody");
   const search = document.getElementById("menuSearch");
   if (!tbody) return;
 
-  if (!window.appState.menusLoaded) {
-    tbody.innerHTML = `<tr><td colspan="9" class="px-5 py-10 text-center text-sky-700"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat data menu dari Firebase...</td></tr>`;
+  if (
+    !window.appState.menusLoaded ||
+    !window.appState.purchaseOrdersLoaded
+  ) {
+    tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-sky-700"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat data menu dan PO dari Firebase...</td></tr>`;
+    return;
+  }
+  if (window.appState.purchaseOrdersError) {
+    tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-rose-700">${escapeHtml(window.appState.purchaseOrdersError)}</td></tr>`;
     return;
   }
 
+  const readOnly = window.appState.access?.role === USER_ROLES.ACCOUNTANT;
+  document.querySelector('button[onclick="openPurchaseOrderModal()"]')?.classList.toggle("hidden", readOnly);
   const query = (search?.value || "").trim().toLocaleLowerCase("id-ID");
   const menus = [...window.appState.menus]
-    .filter((menu) =>
-      `${menu.namaMenu || ""} ${menu.energi || ""} ${menu.protein || ""} ${menu.lemak || ""} ${menu.karbohidrat || ""} ${menu.serat || ""} ${menu.akg || ""}`
+    .filter((menu) => {
+      return `${menu.namaMenu || ""} ${JSON.stringify(menu.akgPorsiBesar || {})} ${JSON.stringify(menu.akgPorsiKecil || {})} ${menu.energi || ""} ${menu.protein || ""} ${menu.lemak || ""} ${menu.karbohidrat || ""} ${menu.serat || ""} ${menu.porsiBesar || ""} ${menu.porsiKecil || ""}`
         .toLocaleLowerCase("id-ID")
-        .includes(query),
-    )
+        .includes(query);
+    })
     .sort((a, b) =>
       String(b.tanggal || "").localeCompare(String(a.tanggal || "")),
     );
 
   if (!menus.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="px-5 py-10 text-center text-slate-400">${query ? "Menu tidak ditemukan" : "Belum ada menu. Tambahkan menu pertama."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-10 text-center text-slate-400">${query ? "Menu tidak ditemukan" : "Belum ada menu. Tambahkan menu dan PO pertama."}</td></tr>`;
     renderMenuPagination(0);
     return;
   }
@@ -5840,21 +7524,68 @@ function renderMenuTable() {
   const visibleMenus = menus.slice(start, start + pageSize);
   tbody.innerHTML = visibleMenus
     .map(
-      (menu) => `
+      (menu) => {
+        const largePhoto = menu.fotoPorsiBesar || menu.fotoMenu || "";
+        const smallPhoto = menu.fotoPorsiKecil || "";
+        const largeAkg = getMenuAkgForPortion(menu, "besar");
+        const smallAkg = getMenuAkgForPortion(menu, "kecil");
+        const menuOrders = (window.appState.purchaseOrders || [])
+          .filter((order) => String(order.menuId || "") === String(menu.id || ""))
+          .sort((a, b) =>
+            String(b.date || "").localeCompare(String(a.date || "")),
+          );
+        const totalPaguSource =
+          menu.totalPagu ??
+          menuOrders.find(
+            (order) => order.pagu !== null && order.pagu !== undefined,
+          )?.pagu;
+        const totalPagu =
+          totalPaguSource === null || totalPaguSource === undefined
+            ? Number(menu.porsiBesar || 0) * 10000 +
+              Number(menu.porsiKecil || 0) * 8000
+            : Number(totalPaguSource);
+        const totalBelanja = menuOrders.reduce((sum, order) => {
+          if (
+            order.totalAmount !== null &&
+            order.totalAmount !== undefined &&
+            Number.isFinite(Number(order.totalAmount))
+          ) {
+            return sum + Number(order.totalAmount);
+          }
+          return (
+            sum +
+            (Array.isArray(order.items) ? order.items : []).reduce(
+              (itemTotal, item) => {
+                const subtotal =
+                  item.subtotal !== null &&
+                  item.subtotal !== undefined &&
+                  Number.isFinite(Number(item.subtotal))
+                    ? Number(item.subtotal)
+                    : Number(item.jumlah || 0) * Number(item.hargaSatuan || 0);
+                return itemTotal + subtotal;
+              },
+              0,
+            )
+          );
+        }, 0);
+        const sisaPagu = totalPagu - totalBelanja;
+        const akgSummary = (label, akg) =>
+          `<div><p class="font-semibold text-slate-700">Porsi ${label}</p><p class="mt-0.5 text-[10px] leading-5 text-slate-600">Energi ${escapeHtml(akg.energi ?? "-")} kkal · Protein ${escapeHtml(akg.protein ?? "-")} g · Lemak ${escapeHtml(akg.lemak ?? "-")} g · Karbo ${escapeHtml(akg.karbohidrat ?? "-")} g · Serat ${escapeHtml(akg.serat ?? "-")} g</p></div>`;
+        return `
     <tr class="hover:bg-slate-50/80 transition-colors">
-      <td class="px-5 py-4 whitespace-nowrap font-medium text-slate-600">${escapeHtml(formatDateID(menu.tanggal || ""))}</td>
-      <td class="px-5 py-4"><div class="flex min-w-48 items-center gap-3"><div class="flex h-12 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">${menu.fotoMenu ? `<img src="${escapeHtml(menu.fotoMenu)}" alt="Foto ${escapeHtml(menu.namaMenu || "menu")}" loading="lazy" class="h-full w-full object-cover"/>` : '<i class="fa-solid fa-utensils text-slate-300"></i>'}</div><p class="min-w-0 font-bold text-slate-800">${escapeHtml(menu.namaMenu || "-")}</p></div></td>
-      <td class="px-4 py-4 text-slate-600">${escapeHtml(menu.energi || "-")}</td>
-      <td class="px-4 py-4 text-slate-600">${escapeHtml(menu.protein || "-")}</td>
-      <td class="px-4 py-4 text-slate-600">${escapeHtml(menu.lemak || "-")}</td>
-      <td class="px-4 py-4 text-slate-600">${escapeHtml(menu.karbohidrat || "-")}</td>
-      <td class="px-4 py-4 text-slate-600">${escapeHtml(menu.serat || "-")}</td>
-      <td class="px-4 py-4 whitespace-nowrap text-slate-600">${menu.suhu === null || menu.suhu === undefined || menu.suhu === "" ? "-" : `${escapeHtml(menu.suhu)} °C`}</td>
-      <td class="px-5 py-4 text-right whitespace-nowrap">
+      <td class="px-3 py-4 whitespace-nowrap font-medium text-slate-600">${escapeHtml(formatDateID(menu.tanggal || ""))}</td>
+      <td class="px-5 py-4"><div class="flex min-w-56 items-center gap-3"><div class="flex shrink-0 gap-1"><div class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">${largePhoto ? `<img src="${escapeHtml(largePhoto)}" alt="Foto porsi besar ${escapeHtml(menu.namaMenu || "menu")}" loading="lazy" class="h-full w-full object-cover"/>` : '<i class="fa-solid fa-bowl-food text-slate-300"></i>'}</div><div class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">${smallPhoto ? `<img src="${escapeHtml(smallPhoto)}" alt="Foto porsi kecil ${escapeHtml(menu.namaMenu || "menu")}" loading="lazy" class="h-full w-full object-cover"/>` : '<i class="fa-solid fa-bowl-rice text-slate-300"></i>'}</div></div><div class="min-w-0"><p class="font-bold text-slate-800">${escapeHtml(menu.namaMenu || "-")}</p><p class="mt-1 text-[10px] text-slate-500">Besar ${Number(menu.porsiBesar || 0).toLocaleString("id-ID")} · kecil ${Number(menu.porsiKecil || 0).toLocaleString("id-ID")}</p></div></div></td>
+      <td class="px-3 py-4"><div class="min-w-72 space-y-2">${akgSummary("Besar", largeAkg)}<div class="border-t border-slate-100 pt-2">${akgSummary("Kecil", smallAkg)}</div></div></td>
+      <td class="px-3 py-4"><div class="min-w-44 space-y-2"><div><p class="font-semibold text-slate-700">Total Pagu</p><p class="mt-0.5 text-[10px] leading-5 text-slate-600">${formatRupiah(totalPagu)}</p></div><div class="border-t border-slate-100 pt-2"><p class="font-semibold text-slate-700">Total Belanja</p><p class="mt-0.5 text-[10px] leading-5 text-slate-600">${formatRupiah(totalBelanja)}</p></div></div></td>
+      <td class="px-5 py-4 text-right whitespace-nowrap"><span class="inline-flex rounded-lg px-2.5 py-1.5 font-bold ${sisaPagu < 0 ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}">${formatRupiahSigned(sisaPagu)}</span></td>
+      <td class="px-2 py-4 text-right whitespace-nowrap">
+        <button type="button" onclick="shareMenuPurchaseOrderWhatsApp('${escapeHtml(menu.id)}')" class="rounded-lg p-2 text-green-600 hover:bg-green-50" title="Bagikan PO ke WhatsApp" aria-label="Bagikan PO ${escapeHtml(menu.namaMenu || "")} ke WhatsApp"><i class="fa-brands fa-whatsapp"></i></button>
+        ${readOnly ? "" : `
         <button type="button" onclick="editMenu('${escapeHtml(menu.id)}')" class="p-2 text-sky-600 hover:bg-sky-50 rounded-lg" title="Edit menu"><i class="fa-solid fa-pen-to-square"></i></button>
-        <button type="button" onclick="deleteMenu('${escapeHtml(menu.id)}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Hapus menu"><i class="fa-solid fa-trash-can"></i></button>
+        <button type="button" onclick="deleteMenu('${escapeHtml(menu.id)}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Hapus menu"><i class="fa-solid fa-trash-can"></i></button>`}
       </td>
-    </tr>`,
+    </tr>`;
+      },
     )
     .join("");
   renderMenuPagination(menus.length);
@@ -5896,16 +7627,92 @@ window.changeMenuPageSize = function (size) {
   renderMenuTable();
 };
 
+function renderMenuPurchaseOrderDetails(menu) {
+  const section = document.getElementById("menuPurchaseOrderDetails");
+  const content = document.getElementById("menuPurchaseOrderDetailsBody");
+  if (!section || !content) return;
+  section.classList.remove("hidden");
+
+  if (!window.appState.purchaseOrdersLoaded) {
+    content.innerHTML =
+      '<p class="text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i>Memuat barang PO...</p>';
+    return;
+  }
+  if (window.appState.purchaseOrdersError) {
+    content.innerHTML = `<p class="text-xs text-rose-700">${escapeHtml(window.appState.purchaseOrdersError)}</p>`;
+    return;
+  }
+
+  const orders = (window.appState.purchaseOrders || [])
+    .filter((order) => String(order.menuId || "") === String(menu.id || ""))
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  if (!orders.length) {
+    content.innerHTML =
+      '<p class="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Belum ada barang PO yang tersimpan untuk menu ini.</p>';
+    return;
+  }
+
+  content.innerHTML = orders
+    .map((order) => {
+      const items = Array.isArray(order.items) ? order.items : [];
+      const rows = items.length
+        ? items
+            .map(
+              (item, index) => `
+                <tr class="border-t border-slate-100">
+                  <td class="px-3 py-2 text-slate-500">${index + 1}</td>
+                  <td class="px-3 py-2 font-medium text-slate-700">${escapeHtml(item.nama || "Barang")}</td>
+                  <td class="px-3 py-2">${escapeHtml(item.supplier?.nama || order.supplier?.nama || "-")}</td>
+                  <td class="px-3 py-2 text-right whitespace-nowrap">${Number(item.jumlah || 0).toLocaleString("id-ID")} ${escapeHtml(item.satuan || "")}</td>
+                  <td class="px-3 py-2 text-right whitespace-nowrap">${formatRupiah(item.hargaSatuan)}</td>
+                  <td class="px-3 py-2 text-right whitespace-nowrap font-semibold">${formatRupiah(item.subtotal)}</td>
+                </tr>`,
+            )
+            .join("")
+        : '<tr><td colspan="6" class="px-3 py-4 text-center text-slate-400">PO ini belum memiliki rincian barang.</td></tr>';
+      const pagu =
+        order.pagu === null || order.pagu === undefined
+          ? "-"
+          : formatRupiah(order.pagu);
+      const remaining =
+        order.sisaPagu === null || order.sisaPagu === undefined
+          ? "-"
+          : formatRupiahSigned(order.sisaPagu);
+      return `
+        <article class="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-[10px]">
+            <p class="font-bold text-slate-700">${escapeHtml(order.number || "Purchase Order")} · ${escapeHtml(formatDateID(order.date || ""))}</p>
+            <p class="text-slate-600">Pagu ${pagu} · Belanja ${formatRupiah(order.totalAmount)} · Sisa ${remaining}</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full min-w-[700px] text-left text-[10px]">
+              <thead class="bg-white text-slate-500"><tr><th class="px-3 py-2">No.</th><th class="px-3 py-2">Barang</th><th class="px-3 py-2">Supplier</th><th class="px-3 py-2 text-right">Jumlah</th><th class="px-3 py-2 text-right">Harga Satuan</th><th class="px-3 py-2 text-right">Subtotal</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
 window.openMenuModal = function (menuId = "") {
+  if (window.appState.access?.role === USER_ROLES.ACCOUNTANT) return showToast("Role Akuntan hanya dapat melihat Menu & PO", "error");
+  if (!menuId) return window.openPurchaseOrderModal();
   const form = document.getElementById("formMenu");
   if (!form) return;
   form.reset();
   menuPhotoRequestVersion += 1;
+  menuPhotoProcessing = false;
   document.getElementById("menuFoto").value = "";
   updateMenuPhotoPreview();
+  menuSmallPhotoRequestVersion += 1;
+  menuSmallPhotoProcessing = false;
+  document.getElementById("menuFotoKecil").value = "";
+  updateMenuSmallPhotoPreview();
   document.getElementById("menuId").value = "";
   document.getElementById("menuTanggal").value = getLocalDateString();
   document.getElementById("menuModalTitle").textContent = "Tambah Menu";
+  document.getElementById("menuPurchaseOrderDetails")?.classList.add("hidden");
   if (menuId) {
     const menu = window.appState.menus.find((item) => item.id === menuId);
     if (!menu) return;
@@ -5913,9 +7720,15 @@ window.openMenuModal = function (menuId = "") {
     document.getElementById("menuTanggal").value =
       menu.tanggal || getLocalDateString();
     document.getElementById("menuNama").value = menu.namaMenu || "";
-    document.getElementById("menuSuhu").value =
-      menu.suhu === null || menu.suhu === undefined ? "" : menu.suhu;
-    updateMenuPhotoPreview(menu.fotoMenu || "", menu.fotoMenuSizeBytes || 0);
+    renderMenuPurchaseOrderDetails(menu);
+    updateMenuPhotoPreview(
+      menu.fotoPorsiBesar || menu.fotoMenu || "",
+      menu.fotoPorsiBesarSizeBytes || menu.fotoMenuSizeBytes || 0,
+    );
+    updateMenuSmallPhotoPreview(
+      menu.fotoPorsiKecil || "",
+      menu.fotoPorsiKecilSizeBytes || 0,
+    );
     for (const field of [
       "energi",
       "protein",
@@ -5928,51 +7741,115 @@ window.openMenuModal = function (menuId = "") {
       );
       if (input) input.value = menu[field] || "";
     }
+    const smallAkg = getMenuAkgForPortion(menu, "kecil");
+    for (const field of [
+      "energi",
+      "protein",
+      "lemak",
+      "karbohidrat",
+      "serat",
+    ]) {
+      const input = document.getElementById(
+        `menuAkgKecil${field[0].toUpperCase()}${field.slice(1)}`,
+      );
+      if (input) input.value = smallAkg[field] ?? "";
+    }
     document.getElementById("menuModalTitle").textContent = "Edit Menu";
   }
+  window.updateMenuPMCounts();
   document.getElementById("modalMenu").classList.remove("hidden");
 };
 
 window.closeMenuModal = function () {
   document.getElementById("modalMenu")?.classList.add("hidden");
   menuPhotoRequestVersion += 1;
+  menuPhotoProcessing = false;
   const photoInput = document.getElementById("menuFoto");
   if (photoInput) photoInput.value = "";
   updateMenuPhotoPreview();
+  menuSmallPhotoRequestVersion += 1;
+  menuSmallPhotoProcessing = false;
+  const smallPhotoInput = document.getElementById("menuFotoKecil");
+  if (smallPhotoInput) smallPhotoInput.value = "";
+  updateMenuSmallPhotoPreview();
 };
 
 window.editMenu = function (menuId) {
-  window.openMenuModal(menuId);
+  window.openPurchaseOrderModal(menuId);
 };
 
 window.saveMenu = async function (event) {
   event.preventDefault();
+  if (window.appState.access?.role === USER_ROLES.ACCOUNTANT) return showToast("Role Akuntan hanya dapat melihat Menu & PO", "error");
   const button = document.getElementById("saveMenuBtn");
   const id = document.getElementById("menuId").value || `menu_${Date.now()}`;
   const previous = window.appState.menus.find((menu) => menu.id === id);
-  const temperatureValue = document.getElementById("menuSuhu").value.trim();
+  const menuPM = getMenuPMSnapshot(document.getElementById("menuTanggal").value);
+  if (!menuPM.record) {
+    return showToast(
+      menuPM.message || "Data PM tidak tersedia untuk tanggal menu ini.",
+      menuPM.loading ? "info" : "error",
+    );
+  }
+  if (menuPhotoProcessing || menuSmallPhotoProcessing) {
+    return showToast("Tunggu sampai kedua foto selesai diproses.", "info");
+  }
   const numericAkgFields = [
     "menuEnergi",
     "menuProtein",
     "menuLemak",
     "menuKarbohidrat",
     "menuSerat",
+    "menuAkgKecilEnergi",
+    "menuAkgKecilProtein",
+    "menuAkgKecilLemak",
+    "menuAkgKecilKarbohidrat",
+    "menuAkgKecilSerat",
   ];
   const menu = {
     tanggal: document.getElementById("menuTanggal").value,
     namaMenu: document.getElementById("menuNama").value.trim(),
-    suhu: temperatureValue === "" ? null : Number(temperatureValue),
-    fotoMenu: menuPhotoRemoved
-      ? ""
-      : menuPhotoDataUrl || previous?.fotoMenu || "",
-    fotoMenuSizeBytes: menuPhotoRemoved
-      ? 0
-      : menuPhotoSizeBytes || previous?.fotoMenuSizeBytes || 0,
+    porsiBesar: Number(menuPM.record.porsiBesar || 0),
+    porsiKecil: Number(menuPM.record.porsiKecil || 0),
+    fotoMenu: "",
+    fotoMenuSizeBytes: 0,
     energi: Number(document.getElementById("menuEnergi").value),
     protein: Number(document.getElementById("menuProtein").value),
     lemak: Number(document.getElementById("menuLemak").value),
     karbohidrat: Number(document.getElementById("menuKarbohidrat").value),
     serat: Number(document.getElementById("menuSerat").value),
+    akgPorsiBesar: {
+      energi: Number(document.getElementById("menuEnergi").value),
+      protein: Number(document.getElementById("menuProtein").value),
+      lemak: Number(document.getElementById("menuLemak").value),
+      karbohidrat: Number(document.getElementById("menuKarbohidrat").value),
+      serat: Number(document.getElementById("menuSerat").value),
+    },
+    akgPorsiKecil: {
+      energi: Number(document.getElementById("menuAkgKecilEnergi").value),
+      protein: Number(document.getElementById("menuAkgKecilProtein").value),
+      lemak: Number(document.getElementById("menuAkgKecilLemak").value),
+      karbohidrat: Number(document.getElementById("menuAkgKecilKarbohidrat").value),
+      serat: Number(document.getElementById("menuAkgKecilSerat").value),
+    },
+    fotoPorsiBesar: menuPhotoRemoved
+      ? ""
+      : menuPhotoDataUrl ||
+        previous?.fotoPorsiBesar ||
+        previous?.fotoMenu ||
+        "",
+    fotoPorsiBesarSizeBytes: menuPhotoRemoved
+      ? 0
+      : menuPhotoSizeBytes ||
+        previous?.fotoPorsiBesarSizeBytes ||
+        previous?.fotoMenuSizeBytes ||
+        0,
+    fotoPorsiKecil: menuSmallPhotoRemoved
+      ? ""
+      : menuSmallPhotoDataUrl || previous?.fotoPorsiKecil || "",
+    fotoPorsiKecilSizeBytes: menuSmallPhotoRemoved
+      ? 0
+      : menuSmallPhotoSizeBytes || previous?.fotoPorsiKecilSizeBytes || 0,
     updatedAt: new Date().toISOString(),
     ...(previous
       ? {}
@@ -5984,6 +7861,10 @@ window.saveMenu = async function (event) {
   if (
     !menu.tanggal ||
     !menu.namaMenu ||
+    !Number.isInteger(menu.porsiBesar) ||
+    menu.porsiBesar < 0 ||
+    !Number.isInteger(menu.porsiKecil) ||
+    menu.porsiKecil < 0 ||
     numericAkgFields.some(
       (fieldId) => document.getElementById(fieldId).value.trim() === "",
     ) ||
@@ -5993,16 +7874,9 @@ window.saveMenu = async function (event) {
     )
   ) {
     showToast(
-      "Tanggal, nama menu, dan semua komponen AKG wajib diisi",
+      "Tanggal, menu, jumlah porsi besar/kecil, dan semua komponen AKG wajib diisi dengan benar.",
       "error",
     );
-    return;
-  }
-  if (
-    temperatureValue !== "" &&
-    (!Number.isFinite(menu.suhu) || menu.suhu < 0 || menu.suhu > 100)
-  ) {
-    showToast("Suhu menu harus berada di antara 0–100 °C", "error");
     return;
   }
   setButtonLoading(button, true, "Menyimpan...");
@@ -6018,7 +7892,84 @@ window.saveMenu = async function (event) {
   }
 };
 
+function getWhatsAppPhone(value) {
+  let phone = String(value || "").replace(/\D/g, "");
+  if (phone.startsWith("0")) phone = `62${phone.slice(1)}`;
+  else if (phone.startsWith("8")) phone = `62${phone}`;
+  return phone;
+}
+
+function getWhatsAppUrl(message, phone = "") {
+  const number = getWhatsAppPhone(phone);
+  return `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
+}
+
+function openWhatsAppMessage(message, phone = "") {
+  const whatsappWindow = window.open(getWhatsAppUrl(message, phone), "_blank");
+  if (!whatsappWindow)
+    showToast(
+      "WhatsApp tidak terbuka. Izinkan pop-up browser, lalu coba lagi.",
+      "error",
+    );
+}
+
+function buildMenuAKGWhatsAppMessage(menu) {
+  const kitchenName = window.appState.kitchenSettings?.kitchenName || "SPPG";
+  const akgPorsiBesar = getMenuAkgForPortion(menu, "besar");
+  const akgPorsiKecil = getMenuAkgForPortion(menu, "kecil");
+  const formatAkg = (label, akg) => [
+    `*AKG Porsi ${label}*`,
+    `Energi: ${akg.energi ?? "-"} kkal`,
+    `Protein: ${akg.protein ?? "-"} g`,
+    `Lemak: ${akg.lemak ?? "-"} g`,
+    `Karbohidrat: ${akg.karbohidrat ?? "-"} g`,
+    `Serat: ${akg.serat ?? "-"} g`,
+  ];
+  return [
+    `*MENU & PO — ${kitchenName}*`,
+    `Tanggal: ${formatDateID(menu.tanggal || "")}`,
+    `Menu: ${menu.namaMenu || "-"}`,
+    `Porsi besar: ${Number(menu.porsiBesar || 0).toLocaleString("id-ID")}`,
+    `Porsi kecil: ${Number(menu.porsiKecil || 0).toLocaleString("id-ID")}`,
+    "",
+    ...formatAkg("Besar", akgPorsiBesar),
+    "",
+    ...formatAkg("Kecil", akgPorsiKecil),
+  ].join("\n");
+}
+
+window.shareMenuAKGWhatsApp = function (menuId) {
+  const menu = window.appState.menus.find(
+    (item) => String(item.id) === String(menuId),
+  );
+  if (!menu) return showToast("Menu tidak ditemukan.", "error");
+  openWhatsAppMessage(buildMenuAKGWhatsAppMessage(menu));
+};
+
+window.shareMenuPurchaseOrderWhatsApp = async function (menuId) {
+  const menu = window.appState.menus.find(
+    (item) => String(item.id) === String(menuId),
+  );
+  if (!menu) return showToast("Menu tidak ditemukan.", "error");
+  const order = (window.appState.purchaseOrders || [])
+    .filter((item) => String(item.menuId || "") === String(menu.id))
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+  if (!order) return showToast("PO belum tersimpan untuk menu ini.", "error");
+
+  try {
+    const imageBlob = await buildPurchaseOrderShareImage({
+      ...order,
+      items: Array.isArray(order.items) ? order.items : [],
+    });
+    showPurchaseOrderShareModal(order, imageBlob);
+  } catch (error) {
+    console.error("Gagal membuat gambar PO untuk dibagikan:", error);
+    showToast(error.message || "Gambar PO gagal dibuat.", "error");
+  }
+};
+
 window.deleteMenu = async function (menuId) {
+  if (window.appState.access?.role === USER_ROLES.ACCOUNTANT) return showToast("Role Akuntan hanya dapat melihat Menu & PO", "error");
   const menu = window.appState.menus.find((item) => item.id === menuId);
   if (!menu || !window.confirm(`Hapus menu "${menu.namaMenu}"?`)) return;
   try {
@@ -6030,10 +7981,1810 @@ window.deleteMenu = async function (menuId) {
   }
 };
 
+function purchaseOrderCatalogItems() {
+  return [...(window.appState.masterBarang || [])]
+    .filter((item) => item.kategori === "bahan_baku")
+    .sort((a, b) =>
+      String(a.nama || "").localeCompare(
+        String(b.nama || ""),
+        "id",
+      ),
+    );
+}
+
+function getPurchaseOrderCatalogItem(id) {
+  return purchaseOrderCatalogItems().find(
+    (item) => String(item.id) === String(id || ""),
+  );
+}
+
+function getPurchaseOrderCatalogSupplier(item) {
+  return getSppDefaultSupplier(null, item);
+}
+
+function getPurchaseOrderCatalogPrice(item) {
+  if (
+    !item ||
+    item.harga === null ||
+    item.harga === undefined ||
+    item.harga === ""
+  )
+    return null;
+  const price = Number(item.harga);
+  return Number.isFinite(price) && price >= 0 ? price : null;
+}
+
+function getPurchaseOrderRowPrice(row, item) {
+  const savedPrice = row?.dataset.savedUnitPrice;
+  if (savedPrice !== undefined && savedPrice !== "")
+    return Number.isFinite(Number(savedPrice)) ? Number(savedPrice) : null;
+  return getPurchaseOrderCatalogPrice(item);
+}
+
+function getPurchaseOrderRowSupplier(row, item) {
+  if (row?.dataset.savedSupplier === "true") {
+    const savedSupplier = {
+      id: row.dataset.supplierId || "",
+      nama: row.dataset.supplierName || "",
+      alamat: row.dataset.supplierAddress || "",
+      kontak: row.dataset.supplierContact || "",
+    };
+    if (
+      savedSupplier.nama &&
+      savedSupplier.nama !== "Beberapa Supplier"
+    )
+      return savedSupplier;
+  }
+  return item ? getPurchaseOrderCatalogSupplier(item) : null;
+}
+
+function getMenuPMSnapshot(date) {
+  const today = getLocalDateString();
+  if (!date) return { record: null, message: "Pilih tanggal menu." };
+  if (date === today) {
+    if (!window.appState.pmsLoaded)
+      return { record: null, loading: true, message: "Memuat data PM..." };
+    if (window.appState.pmsError)
+      return { record: null, message: window.appState.pmsError };
+    return { record: buildDailyPMSnapshot(window.appState.pms, date) };
+  }
+  if (!window.appState.pmDailyHistoryLoaded)
+    return { record: null, loading: true, message: "Memuat rekap PM..." };
+  if (window.appState.pmDailyHistoryError)
+    return { record: null, message: window.appState.pmDailyHistoryError };
+  const record = (window.appState.pmDailyHistory || []).find(
+    (item) => String(item.date || item.id) === date,
+  );
+  return record
+    ? { record }
+    : { record: null, message: "Belum ada rekap PM untuk tanggal menu ini." };
+}
+
+window.updateMenuPMCounts = function () {
+  const date = document.getElementById("menuTanggal")?.value || "";
+  const result = getMenuPMSnapshot(date);
+  const large = document.getElementById("menuPorsiBesar");
+  const small = document.getElementById("menuPorsiKecil");
+  if (large) large.value = result.record ? String(result.record.porsiBesar || 0) : "";
+  if (small) small.value = result.record ? String(result.record.porsiKecil || 0) : "";
+  return result;
+};
+
+function updatePurchaseOrderPMValues() {
+  const date = document.getElementById("purchaseOrderMenuDate")?.value || "";
+  const summaryDate = document.getElementById("menuPMDate");
+  if (date && summaryDate && summaryDate.value !== date) {
+    summaryDate.value = date;
+    renderMenuPMSummary();
+  }
+  const result = getMenuPMSnapshot(date);
+  const large = document.getElementById("purchaseOrderPorsiBesar");
+  const small = document.getElementById("purchaseOrderPorsiKecil");
+  const status = document.getElementById("purchaseOrderPortionStatus");
+  if (large) {
+    large.textContent = result.record
+      ? Number(result.record.porsiBesar || 0).toLocaleString("id-ID")
+      : "-";
+  }
+  if (small) {
+    small.textContent = result.record
+      ? Number(result.record.porsiKecil || 0).toLocaleString("id-ID")
+      : "-";
+  }
+  if (status) {
+    status.textContent =
+      result.message ||
+      `Jumlah porsi diambil otomatis dari rekap Penerima Manfaat tanggal ${formatDateID(date)}.`;
+    status.className = result.record
+      ? "mt-2 text-[10px] text-slate-500"
+      : result.loading
+        ? "mt-2 text-[10px] text-sky-700"
+        : "mt-2 text-[10px] text-rose-700";
+  }
+  renderPurchaseOrderBudget();
+  return result;
+}
+
+window.updatePurchaseOrderPMValues = updatePurchaseOrderPMValues;
+
+function getMenuAkgForPortion(menu, portion) {
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const saved = menu?.[`akgPorsi${suffix}`];
+  if (saved && typeof saved === "object") return saved;
+  if (portion === "besar") {
+    return {
+      energi: menu?.energi ?? "",
+      protein: menu?.protein ?? "",
+      lemak: menu?.lemak ?? "",
+      karbohidrat: menu?.karbohidrat ?? "",
+      serat: menu?.serat ?? "",
+    };
+  }
+  return {};
+}
+
+function setPurchaseOrderAkgInputs(menu, portion) {
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const akg = getMenuAkgForPortion(menu, portion);
+  for (const field of ["energi", "protein", "lemak", "karbohidrat", "serat"]) {
+    const input = document.getElementById(
+      `purchaseOrderAkg${suffix}${field[0].toUpperCase()}${field.slice(1)}`,
+    );
+    if (input) input.value = akg[field] ?? "";
+  }
+}
+
+function readPurchaseOrderAkg(portion) {
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const akg = {};
+  for (const field of ["energi", "protein", "lemak", "karbohidrat", "serat"]) {
+    const input = document.getElementById(
+      `purchaseOrderAkg${suffix}${field[0].toUpperCase()}${field.slice(1)}`,
+    );
+    if (!input || input.value.trim() === "") return null;
+    const value = Number(input.value);
+    if (!Number.isFinite(value) || value < 0) return null;
+    akg[field] = value;
+  }
+  return akg;
+}
+
+function getPurchaseOrderPagu() {
+  const date = document.getElementById("purchaseOrderMenuDate")?.value || "";
+  const today = getLocalDateString();
+  if (!date) return { value: null, message: "Tanggal menu belum tersedia." };
+  if (date === today) {
+    if (!window.appState.pmsLoaded) return { value: null, loading: true };
+    if (window.appState.pmsError)
+      return { value: null, message: window.appState.pmsError };
+    return {
+      value: Number(buildDailyPMSnapshot(window.appState.pms, date).totalPagu),
+    };
+  }
+  if (!window.appState.pmDailyHistoryLoaded)
+    return { value: null, loading: true };
+  if (window.appState.pmDailyHistoryError)
+    return { value: null, message: window.appState.pmDailyHistoryError };
+  const record = (window.appState.pmDailyHistory || []).find(
+    (item) => String(item.date || item.id) === date,
+  );
+  return record
+    ? { value: Number(record.totalPagu || 0) }
+    : { value: null, message: "Belum ada rekap pagu PM untuk tanggal menu." };
+}
+
+function calculatePurchaseOrderTotal() {
+  const rows = [
+    ...document.querySelectorAll(
+      "#purchaseOrderItems [data-purchase-order-line]",
+    ),
+  ];
+  let total = 0;
+  for (const row of rows) {
+    const item = getPurchaseOrderCatalogItem(
+      row.querySelector(".purchase-order-item-select")?.value,
+    );
+    const quantity = Number(
+      row.querySelector(".purchase-order-item-quantity")?.value,
+    );
+    const price = getPurchaseOrderRowPrice(row, item);
+    if (
+      !item ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      !Number.isFinite(price) ||
+      price < 0
+    )
+      continue;
+    total += quantity * price;
+  }
+  return total;
+}
+
+function renderPurchaseOrderSupplier() {
+  const display = document.getElementById("purchaseOrderSupplierDisplay");
+  const notice = document.getElementById("purchaseOrderSupplierNotice");
+  if (!display) return null;
+  const rows = [
+    ...document.querySelectorAll(
+      "#purchaseOrderItems [data-purchase-order-line]",
+    ),
+  ];
+  const selected = rows
+    .map((row) => ({
+      item: getPurchaseOrderCatalogItem(
+        row.querySelector(".purchase-order-item-select")?.value,
+      ),
+      supplier: getPurchaseOrderRowSupplier(
+        row,
+        getPurchaseOrderCatalogItem(
+          row.querySelector(".purchase-order-item-select")?.value,
+        ),
+      ),
+    }))
+    .filter((entry) => entry.item);
+  if (!selected.length) {
+    display.textContent = "Pilih barang";
+    if (notice) {
+      const catalogItems = purchaseOrderCatalogItems();
+      notice.textContent = catalogItems.length
+        ? "Supplier akan terisi setelah barang dipilih."
+        : "Barang belum tersedia. Tambahkan bahan baku terlebih dahulu di Master Barang.";
+      notice.className = `mt-1 text-[10px] ${catalogItems.length ? "text-slate-500" : "text-amber-700"}`;
+    }
+    return null;
+  }
+  const suppliers = selected.map((entry) => entry.supplier);
+  if (suppliers.some((supplier) => !supplier)) {
+    display.textContent = "Supplier belum diatur";
+    if (notice) {
+      notice.textContent =
+        "Lengkapi supplier default pada setiap Master Barang yang dipilih.";
+      notice.className = "mt-1 text-[10px] text-rose-700";
+    }
+    return null;
+  }
+  const uniqueSuppliers = [
+    ...new Map(
+      suppliers.map((supplier) => [String(supplier.id), supplier]),
+    ).values(),
+  ];
+  display.textContent = uniqueSuppliers
+    .map((supplier) => supplier.nama || "Supplier")
+    .join(", ");
+  if (notice) {
+    notice.textContent =
+      "Supplier tiap barang terisi otomatis dari Master Barang.";
+    notice.className = "mt-1 text-[10px] text-emerald-700";
+  }
+  return uniqueSuppliers;
+}
+
+function renderPurchaseOrderBudget() {
+  const budgetLabel = document.getElementById("purchaseOrderBudget");
+  const remainingLabel = document.getElementById("purchaseOrderRemaining");
+  const note = document.getElementById("purchaseOrderBudgetNote");
+  if (!budgetLabel || !remainingLabel) return;
+  const budget = getPurchaseOrderPagu();
+  if (budget.loading) {
+    budgetLabel.textContent = "Memuat...";
+    remainingLabel.textContent = "-";
+    remainingLabel.classList.remove("text-rose-700");
+    remainingLabel.classList.add("text-emerald-900");
+    if (note) {
+      note.textContent = "Memuat pagu PM...";
+      note.className = "text-[10px] text-slate-500";
+    }
+    return;
+  }
+  if (budget.value === null) {
+    budgetLabel.textContent = "-";
+    remainingLabel.textContent = "-";
+    budgetLabel.title = budget.message || "";
+    remainingLabel.classList.remove("text-rose-700");
+    remainingLabel.classList.add("text-emerald-900");
+    if (note) {
+      note.textContent =
+        budget.message || "Pagu PM tidak tersedia untuk tanggal menu ini.";
+      note.className = "text-[10px] text-amber-700";
+    }
+    return;
+  }
+  const total = calculatePurchaseOrderTotal();
+  const remaining = budget.value - total;
+  budgetLabel.textContent = formatRupiah(budget.value);
+  budgetLabel.title = "";
+  remainingLabel.textContent = formatRupiahSigned(remaining);
+  remainingLabel.classList.toggle("text-rose-700", remaining < 0);
+  remainingLabel.classList.toggle("text-emerald-900", remaining >= 0);
+  if (note) {
+    note.textContent = `Pagu dihitung dari porsi tanggal ${formatDateID(document.getElementById("purchaseOrderMenuDate")?.value || "")}.`;
+    note.className = "text-[10px] text-slate-500";
+  }
+}
+
+window.refreshPurchaseOrderOptions = function () {
+  const items = purchaseOrderCatalogItems();
+  const placeholder = items.length
+    ? "Pilih dari Master Barang"
+    : "Belum ada bahan baku di Master Barang";
+  const options = items
+    .map(
+      (item) =>
+        `<option value="${escapeHtml(item.id)}">${escapeHtml(item.nama || "Barang")} · ${escapeHtml(item.satuan || "-")}</option>`,
+    )
+    .join("");
+  document.querySelectorAll(".purchase-order-item-select").forEach((select) => {
+    const selectedItem = select.value;
+    select.innerHTML = `<option value="">${placeholder}</option>${options}`;
+    select.value = selectedItem;
+    if (selectedItem) window.updatePurchaseOrderItem(select, false);
+  });
+  renderPurchaseOrderSupplier();
+  window.updatePurchaseOrderTotal();
+};
+
+window.openPurchaseOrderModal = function (menuId = "") {
+  const role = window.appState.access?.role;
+  if (
+    ![
+      USER_ROLES.SUPER_ADMIN,
+      USER_ROLES.LOGISTICS,
+      USER_ROLES.ASLAP,
+      USER_ROLES.NUTRITIONIST,
+    ].includes(role)
+  ) {
+    return showToast("Role Anda tidak dapat membuat Purchase Order", "error");
+  }
+  if (!window.appState.masterBarangLoaded || !window.appState.suppliersLoaded)
+    return showToast("Master barang dan supplier masih dimuat. Coba kembali sebentar lagi.", "info");
+  if (window.appState.masterBarangError)
+    return showToast(window.appState.masterBarangError, "error");
+  if (window.appState.suppliersError)
+    return showToast(window.appState.suppliersError, "error");
+
+  const menu = window.appState.menus.find(
+    (item) => String(item.id) === String(menuId),
+  );
+  if (menuId && !menu)
+    return showToast("Menu tidak ditemukan. Muat ulang halaman.", "error");
+  if (menuId && !window.appState.purchaseOrdersLoaded)
+    return showToast("Rincian PO masih dimuat. Coba kembali sebentar lagi.", "info");
+  if (window.appState.purchaseOrdersError)
+    return showToast(window.appState.purchaseOrdersError, "error");
+  const existingOrder = menuId
+    ? [...(window.appState.purchaseOrders || [])]
+        .filter((order) => String(order.menuId) === String(menuId))
+        .sort((a, b) =>
+          String(b.updatedAt || b.createdAt || b.date || "").localeCompare(
+            String(a.updatedAt || a.createdAt || a.date || ""),
+          ),
+        )[0] || null
+    : null;
+  const savedOrderItems = Array.isArray(existingOrder?.items)
+    ? existingOrder.items
+    : [];
+  if (savedOrderItems.length > 100)
+    return showToast(
+      "PO ini memiliki lebih dari 100 jenis barang dan tidak dapat diedit dari formulir.",
+      "error",
+    );
+  const catalogForSavedItem = (savedItem) =>
+    getPurchaseOrderCatalogItem(savedItem.masterItemId) ||
+    purchaseOrderCatalogItems().find(
+      (item) =>
+        String(item.nama || "").trim().toLocaleLowerCase("id-ID") ===
+          String(savedItem.nama || "").trim().toLocaleLowerCase("id-ID") &&
+        String(item.satuan || "") === String(savedItem.satuan || ""),
+    );
+  const missingCatalogItem = savedOrderItems.find((savedItem) => {
+    const catalogItem = catalogForSavedItem(savedItem);
+    return !catalogItem;
+  });
+  if (missingCatalogItem)
+    return showToast(
+      `Barang "${missingCatalogItem.nama || "PO"}" tidak ditemukan di Master Barang. Pulihkan atau tambahkan kembali sebelum mengedit PO.`,
+      "error",
+    );
+  const menuDate =
+    existingOrder?.menuDate ||
+    menu?.tanggal ||
+    document.getElementById("menuPMDate")?.value ||
+    getLocalDateString();
+  if (!purchaseOrderCatalogItems().length)
+    return showToast(
+      "Belum ada bahan baku di Master Barang. Tambahkan katalog bahan baku terlebih dahulu.",
+      "error",
+    );
+
+  const form = document.getElementById("purchaseOrderForm");
+  const modal = document.getElementById("purchaseOrderModal");
+  const itemContainer = document.getElementById("purchaseOrderItems");
+  if (!form || !modal || !itemContainer) return;
+  form.reset();
+  document.getElementById("purchaseOrderId").value = existingOrder?.id || "";
+  document.getElementById("purchaseOrderModalTitle").textContent = existingOrder
+    ? `Edit Menu & PO: ${menu?.namaMenu || existingOrder.menuName || "Menu"}`
+    : menu
+      ? `Tambah PO: ${menu.namaMenu || "Menu"}`
+    : "Tambah Menu & PO";
+  const buttonLabel = document.getElementById("createPurchaseOrderBtnLabel");
+  if (buttonLabel)
+    buttonLabel.textContent = existingOrder
+      ? "Simpan Perubahan Menu & PO"
+      : "Simpan Menu & PO";
+  document.getElementById("purchaseOrderMenuId").value = menu?.id || "";
+  document.getElementById("purchaseOrderMenuName").value =
+    existingOrder?.menuName || menu?.namaMenu || "";
+  document.getElementById("purchaseOrderDate").value =
+    existingOrder?.date || getLocalDateString();
+  document.getElementById("purchaseOrderMenuDate").value = menuDate;
+  const menuSnapshot = {
+    ...menu,
+    ...(existingOrder?.menuAkg || {}),
+    akgPorsiBesar:
+      existingOrder?.menuAkg?.akgPorsiBesar || menu?.akgPorsiBesar,
+    akgPorsiKecil:
+      existingOrder?.menuAkg?.akgPorsiKecil || menu?.akgPorsiKecil,
+  };
+  setPurchaseOrderAkgInputs(menuSnapshot, "besar");
+  setPurchaseOrderAkgInputs(menuSnapshot, "kecil");
+  resetPurchaseOrderPortionPhotos(menuSnapshot);
+  document.getElementById("purchaseOrderNote").value =
+    existingOrder?.catatan || "";
+  updatePurchaseOrderPMValues();
+  itemContainer.innerHTML = "";
+  window.refreshPurchaseOrderOptions();
+  if (savedOrderItems.length) {
+    savedOrderItems.forEach((savedItem) => {
+      window.addPurchaseOrderItem();
+      const row = itemContainer.querySelector(
+        "[data-purchase-order-line]:last-child",
+      );
+      if (!row) return;
+      const itemSelect = row.querySelector(".purchase-order-item-select");
+      itemSelect.value = String(catalogForSavedItem(savedItem)?.id || "");
+      window.updatePurchaseOrderItem(itemSelect, false);
+      const supplier = savedItem.supplier || existingOrder?.supplier || {};
+      row.dataset.existingBarangId = String(savedItem.barangId || "");
+      row.dataset.savedUnitPrice =
+        savedItem.hargaSatuan === null || savedItem.hargaSatuan === undefined
+          ? ""
+          : String(savedItem.hargaSatuan);
+      row.dataset.savedSupplier = "true";
+      row.dataset.supplierId = String(supplier.id || "");
+      row.dataset.supplierName = String(supplier.nama || "");
+      row.dataset.supplierAddress = String(
+        supplier.alamat || supplier.address || "",
+      );
+      row.dataset.supplierContact = String(supplier.kontak || "");
+      row.querySelector(".purchase-order-item-quantity").value =
+        String(savedItem.jumlah || "");
+      row.querySelector(".purchase-order-item-type").value =
+        ["Utama", "Tambahan"].includes(savedItem.tipe)
+          ? savedItem.tipe
+          : "Utama";
+      row.querySelector(".purchase-order-item-price").value =
+        Number.isFinite(Number(savedItem.hargaSatuan))
+          ? formatRupiah(Number(savedItem.hargaSatuan))
+          : "";
+      row.querySelector(".purchase-order-item-supplier").textContent =
+        supplier.nama || "Belum diatur";
+    });
+  } else {
+    window.addPurchaseOrderItem();
+  }
+  document.getElementById("purchaseOrderNote").value =
+    existingOrder?.catatan || "";
+  window.updatePurchaseOrderTotal();
+  renderPurchaseOrderBudget();
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+};
+
+window.closePurchaseOrderModal = function () {
+  const modal = document.getElementById("purchaseOrderModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  resetPurchaseOrderPortionPhotos();
+};
+
+window.addPurchaseOrderItem = function () {
+  const container = document.getElementById("purchaseOrderItems");
+  if (!container) return;
+  const items = purchaseOrderCatalogItems();
+  if (!items.length) {
+    container.innerHTML = `<p class="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Belum ada bahan baku di Master Barang. Tambahkan katalog bahan baku terlebih dahulu.</p>`;
+    return;
+  }
+  if (container.querySelectorAll("[data-purchase-order-line]").length >= 100) {
+    showToast("Maksimal 100 jenis barang dalam satu PO.", "error");
+    return;
+  }
+  const row = document.createElement("div");
+  row.className =
+    "grid grid-cols-1 gap-2 rounded-xl border border-slate-100 bg-slate-50 p-3 sm:grid-cols-12";
+  row.dataset.purchaseOrderLine = "true";
+  row.innerHTML = `
+    <div class="sm:col-span-4">
+      <label class="mb-1 block text-[10px] font-semibold text-slate-600">Barang</label>
+      <select class="purchase-order-item-select w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs" required onchange="updatePurchaseOrderItem(this)">
+        <option value="">Pilih dari Master Barang</option>
+        ${items
+          .map(
+            (item) =>
+              `<option value="${escapeHtml(item.id)}">${escapeHtml(item.nama || "Barang")} · ${escapeHtml(item.satuan || "-")}</option>`,
+          )
+          .join("")}
+      </select>
+      <p class="mt-1 text-[10px] text-slate-500">Satuan: <span class="purchase-order-item-unit">-</span></p>
+    </div>
+    <div class="sm:col-span-2">
+      <label class="mb-1 block text-[10px] font-semibold text-slate-600">Jumlah</label>
+      <input class="purchase-order-item-quantity w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs" type="number" min="0.001" step="any" required placeholder="Jumlah" oninput="updatePurchaseOrderTotal()" />
+    </div>
+    <div class="sm:col-span-2">
+      <label class="mb-1 block text-[10px] font-semibold text-slate-600">Harga satuan</label>
+      <input class="purchase-order-item-price w-full rounded-lg border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs text-slate-700" type="text" readonly placeholder="Dari Master Barang" />
+      <p class="mt-1 text-[10px] text-slate-500">Supplier: <span class="purchase-order-item-supplier font-semibold text-slate-700">-</span></p>
+      <p class="purchase-order-item-price-note mt-1 text-[10px] text-rose-700"></p>
+    </div>
+    <div class="sm:col-span-2">
+      <label class="mb-1 block text-[10px] font-semibold text-slate-600">Tipe bahan</label>
+      <select class="purchase-order-item-type w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs">
+        <option value="Utama">Utama</option>
+        <option value="Tambahan">Tambahan</option>
+      </select>
+    </div>
+    <div class="flex items-end justify-between gap-2 sm:col-span-2">
+      <p class="pb-2 text-[10px] text-slate-500">Subtotal<br /><strong class="purchase-order-item-total text-xs text-slate-800">-</strong></p>
+      <button type="button" onclick="removePurchaseOrderItem(this)" class="mb-1 rounded-lg p-2 text-rose-600 hover:bg-rose-50" title="Hapus barang" aria-label="Hapus barang">
+        <i class="fa-solid fa-trash-can"></i>
+      </button>
+    </div>`;
+  container.appendChild(row);
+};
+
+window.removePurchaseOrderItem = function (button) {
+  const container = document.getElementById("purchaseOrderItems");
+  button?.closest("[data-purchase-order-line]")?.remove();
+  if (container && !container.querySelector("[data-purchase-order-line]"))
+    window.addPurchaseOrderItem();
+  renderPurchaseOrderSupplier();
+  window.updatePurchaseOrderTotal();
+};
+
+window.updatePurchaseOrderItem = function (select, resetQuantity = true) {
+  const row = select?.closest("[data-purchase-order-line]");
+  const item = getPurchaseOrderCatalogItem(select?.value);
+  if (!row) return;
+  if (resetQuantity) {
+    delete row.dataset.existingBarangId;
+    delete row.dataset.savedUnitPrice;
+    delete row.dataset.savedSupplier;
+    delete row.dataset.supplierAddress;
+    delete row.dataset.supplierContact;
+  }
+  row.querySelector(".purchase-order-item-unit").textContent =
+    item?.satuan || "-";
+  const quantity = row.querySelector(".purchase-order-item-quantity");
+  if (quantity && resetQuantity)
+    quantity.value =
+      item && Number(item.kebutuhan) > 0 ? String(Number(item.kebutuhan)) : "";
+  const price = row.querySelector(".purchase-order-item-price");
+  const catalogPrice = getPurchaseOrderRowPrice(row, item);
+  if (price)
+    price.value = catalogPrice === null ? "" : formatRupiah(catalogPrice);
+  const supplier = getPurchaseOrderRowSupplier(row, item);
+  const supplierLabel = row.querySelector(".purchase-order-item-supplier");
+  if (supplierLabel) supplierLabel.textContent = supplier?.nama || "Belum diatur";
+  const priceNote = row.querySelector(".purchase-order-item-price-note");
+  if (priceNote)
+    priceNote.textContent =
+      item && catalogPrice === null ? "Harga belum diatur di Master Barang." : "";
+  row.dataset.supplierId = supplier?.id ? String(supplier.id) : "";
+  row.dataset.supplierName = supplier?.nama || "";
+  row.dataset.supplierAddress =
+    supplier?.alamat || supplier?.address || "";
+  row.dataset.supplierContact = supplier?.kontak || "";
+  renderPurchaseOrderSupplier();
+  window.updatePurchaseOrderTotal();
+};
+
+window.updatePurchaseOrderTotal = function () {
+  const rows = [
+    ...document.querySelectorAll(
+      "#purchaseOrderItems [data-purchase-order-line]",
+    ),
+  ];
+  rows.forEach((row) => {
+    const item = getPurchaseOrderCatalogItem(
+      row.querySelector(".purchase-order-item-select")?.value,
+    );
+    const quantity = Number(
+      row.querySelector(".purchase-order-item-quantity")?.value,
+    );
+    const subtotalLabel = row.querySelector(".purchase-order-item-total");
+    const price = getPurchaseOrderRowPrice(row, item);
+    if (
+      !item ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      !Number.isFinite(price) ||
+      price < 0
+    ) {
+      if (subtotalLabel) subtotalLabel.textContent = "-";
+      return;
+    }
+    const subtotal = quantity * price;
+    if (Number.isFinite(subtotal)) {
+      if (subtotalLabel)
+        subtotalLabel.textContent = formatRupiah(subtotal);
+    }
+  });
+  const totalLabel = document.getElementById("purchaseOrderTotal");
+  if (totalLabel) totalLabel.textContent = formatRupiah(calculatePurchaseOrderTotal());
+  renderPurchaseOrderBudget();
+};
+
+window.refreshPurchaseOrderBudget = renderPurchaseOrderBudget;
+
+function buildPurchaseOrderPrintHtml(order) {
+  const settings = getSppHeaderSettings();
+  const foundationName = escapeHtml(settings.foundationName || "Nama Yayasan");
+  const kitchenName = escapeHtml(settings.kitchenName || "SPPG");
+  const kitchenAddress = escapeHtml(settings.kitchenAddress || "");
+  const kitchenPhone = escapeHtml(settings.kitchenPhone || "");
+  const renderLogo = (source, alt) =>
+    typeof source === "string" &&
+    (source.startsWith("data:image/") || /^https:\/\//i.test(source))
+      ? `<img class="logo" src="${escapeHtml(source)}" alt="${escapeHtml(alt)}">`
+      : "";
+  const suppliers =
+    Array.isArray(order.suppliers) && order.suppliers.length
+      ? order.suppliers
+      : order.supplier
+        ? [order.supplier]
+        : [];
+  const supplierNames = suppliers
+    .map((supplier) => supplier.nama || "Supplier")
+    .join(", ");
+  const supplierAddress =
+    suppliers.length === 1
+      ? suppliers[0].alamat || suppliers[0].address || ""
+      : "";
+  const itemRows = order.items
+    .map(
+      (item, index) => `
+        <tr>
+          <td class="center">${index + 1}</td>
+          <td>${escapeHtml(item.nama)}</td>
+          <td>${escapeHtml(item.supplier?.nama || order.supplier?.nama || "-")}</td>
+          <td class="number">${Number(item.jumlah).toLocaleString("id-ID")}</td>
+          <td class="center">${escapeHtml(item.satuan || "-")}</td>
+          <td class="number">${formatRupiah(item.hargaSatuan)}</td>
+          <td class="number">${formatRupiah(item.subtotal)}</td>
+        </tr>`,
+    )
+    .join("");
+  const summaryRows = [
+    ["Total belanja", formatRupiah(order.totalAmount)],
+    ["Pagu menu", order.pagu === null ? "-" : formatRupiah(order.pagu)],
+    [
+      "Sisa pagu",
+      order.sisaPagu === null ? "-" : formatRupiahSigned(order.sisaPagu),
+    ],
+  ]
+    .map(
+      ([label, value]) =>
+        `<tr><td>${escapeHtml(label)}</td><td class="number"><strong>${escapeHtml(value)}</strong></td></tr>`,
+    )
+    .join("");
+  const menuAkg = order.menuAkg || {};
+  const akgPorsiBesar = menuAkg.akgPorsiBesar || menuAkg;
+  const akgPorsiKecil = menuAkg.akgPorsiKecil || {};
+  const formatAkg = (label, akg) =>
+    `<p><strong>AKG Porsi ${label}:</strong> Energi ${escapeHtml(akg.energi ?? "-")} kkal · Protein ${escapeHtml(akg.protein ?? "-")} g · Lemak ${escapeHtml(akg.lemak ?? "-")} g · Karbohidrat ${escapeHtml(akg.karbohidrat ?? "-")} g · Serat ${escapeHtml(akg.serat ?? "-")} g</p>`;
+  const leftLogo =
+    settings.leftLogoDataUrl || settings.foundationLogoDataUrl || "";
+  const rightLogo =
+    settings.rightLogoDataUrl || settings.kitchenLogoDataUrl || "";
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(order.number)}</title><style>@page{size:A4;margin:18mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#111}.kop{display:grid;grid-template-columns:70px 1fr 70px;align-items:center;gap:12px;text-align:center;border-bottom:3px double #111;padding:0 0 10px}.logo{width:62px;height:62px;object-fit:contain}.koptext{min-width:0}.foundation,.kitchen{font-weight:bold;text-transform:uppercase}.foundation{font-size:13px}.kitchen{font-size:14px;margin-top:3px}.address,.contact{font-size:10px}.title{text-align:center;font-size:14px;font-weight:bold;margin:14px 0 3px}.letter-number{text-align:center;margin:0 0 18px;font-size:11px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}.meta div{line-height:1.6}.akg{margin:12px 0;line-height:1.7}.table-title{margin:16px 0 0;padding:7px;background:#dbe7f8;border:1px solid #111;text-align:center;font-weight:bold}table{width:100%;border-collapse:collapse;font-size:11px}th,td{border:1px solid #222;padding:8px 7px;vertical-align:top}th{background:#e2e8f0;text-align:center}tbody td{font-weight:bold}.number{text-align:right;white-space:nowrap}.center{text-align:center}.summary{width:55%;margin:16px 0 0 auto}.summary td{padding:6px 8px}.note{margin-top:14px;white-space:pre-wrap}.footer{margin-top:20px;font-size:10px;color:#475569}@media print{tr{break-inside:avoid}}</style></head><body><header class="kop">${renderLogo(leftLogo, "Logo yayasan")}<div class="koptext"><div class="foundation">${foundationName}</div><div class="kitchen">${kitchenName}</div>${kitchenAddress ? `<div class="address">${kitchenAddress}</div>` : ""}${kitchenPhone ? `<div class="contact">Telp. ${kitchenPhone}</div>` : ""}</div>${renderLogo(rightLogo, "Logo SPPG")}</header><h1 class="title">SURAT PESANAN (PURCHASE ORDER)</h1><p class="letter-number">Nomor: <strong>${escapeHtml(order.number)}</strong></p><div class="meta"><div><strong>Tanggal PO:</strong> ${escapeHtml(formatDateID(order.date))}<br><strong>Tanggal menu:</strong> ${escapeHtml(formatDateID(order.menuDate))}<br><strong>Menu:</strong> ${escapeHtml(order.menuName)}</div><div><strong>Supplier:</strong> ${escapeHtml(supplierNames || "-")}<br>${escapeHtml(supplierAddress)}</div></div><div class="akg">${formatAkg("Besar", akgPorsiBesar)}${formatAkg("Kecil", akgPorsiKecil)}</div><div class="table-title">RINCIAN BARANG PESANAN</div><table><thead><tr><th style="width:6%">No.</th><th>Nama Barang</th><th style="width:16%">Supplier</th><th style="width:12%">Jumlah</th><th style="width:8%">Satuan</th><th style="width:17%">Harga Satuan</th><th style="width:17%">Subtotal</th></tr></thead><tbody>${itemRows}</tbody></table><table class="summary"><tbody>${summaryRows}</tbody></table>${order.catatan ? `<p class="note"><strong>Catatan:</strong> ${escapeHtml(order.catatan)}</p>` : ""}<p class="footer">Dokumen dibuat dari Menu &amp; PO MBG System.</p><script>window.addEventListener("load",()=>setTimeout(()=>window.print(),200));</script></body></html>`;
+}
+
+function wrapCanvasText(context, value, maxWidth) {
+  const words = String(value || "-").split(/\s+/);
+  const lines = [];
+  let line = "";
+  words.forEach((word) => {
+    let remaining = word;
+    while (remaining && context.measureText(remaining).width > maxWidth) {
+      let splitAt = 1;
+      while (
+        splitAt < remaining.length &&
+        context.measureText(remaining.slice(0, splitAt + 1)).width <= maxWidth
+      ) {
+        splitAt += 1;
+      }
+      if (line) {
+        lines.push(line);
+        line = "";
+      }
+      lines.push(remaining.slice(0, splitAt));
+      remaining = remaining.slice(splitAt);
+    }
+    if (!remaining) return;
+    const candidate = line ? `${line} ${remaining}` : remaining;
+    if (line && context.measureText(candidate).width > maxWidth) {
+      lines.push(line);
+      line = remaining;
+    } else {
+      line = candidate;
+    }
+  });
+  if (line) lines.push(line);
+  return lines.length ? lines : ["-"];
+}
+
+async function buildPurchaseOrderShareImage(order) {
+  const width = 1400;
+  const margin = 64;
+  const contentInset = 28;
+  const contentX = margin + contentInset;
+  const contentWidth = width - contentX * 2;
+  const columns = [
+    { title: "No.", width: 52, align: "center" },
+    { title: "Bahan Makanan", width: 356, align: "left" },
+    { title: "Merek", width: 180, align: "left" },
+    { title: "Harga", width: 200, align: "right" },
+    { title: "Kebutuhan", width: 200, align: "right" },
+    { title: "Keterangan", width: 228, align: "left" },
+  ];
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  let context = canvas.getContext("2d");
+  if (!context) throw new Error("Browser tidak dapat membuat gambar PO.");
+
+  const akg = order.menuAkg || {};
+  const akgPorsiBesar = akg.akgPorsiBesar || akg;
+  const akgPorsiKecil = akg.akgPorsiKecil || {};
+  const settings = getSppHeaderSettings();
+  const loadHeaderLogo = (source) => {
+    if (typeof source !== "string" || !source.startsWith("data:image/"))
+      return Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("Logo kop PO gagal dimuat."));
+      image.src = source;
+    });
+  };
+  const [leftLogo, rightLogo] = await Promise.all([
+    loadHeaderLogo(
+      settings.leftLogoDataUrl || settings.foundationLogoDataUrl || "",
+    ),
+    loadHeaderLogo(
+      settings.rightLogoDataUrl || settings.kitchenLogoDataUrl || "",
+    ),
+  ]);
+  const headerRows = [
+    {
+      text: String(settings.foundationName || "").trim(),
+      font: "bold 24px Arial, sans-serif",
+      lineHeight: 34,
+    },
+    {
+      text: String(settings.kitchenName || "SPPG").trim(),
+      font: "bold 30px Arial, sans-serif",
+      lineHeight: 40,
+    },
+    {
+      text: String(settings.kitchenAddress || "").trim(),
+      font: "19px Arial, sans-serif",
+      lineHeight: 27,
+    },
+    {
+      text: settings.kitchenPhone
+        ? `Telp. ${String(settings.kitchenPhone).trim()}`
+        : "",
+      font: "19px Arial, sans-serif",
+      lineHeight: 27,
+    },
+  ]
+    .filter((row) => row.text)
+    .flatMap((row) => {
+      context.font = row.font;
+      return wrapCanvasText(context, row.text, contentWidth - 280).map(
+        (text) => ({ ...row, text }),
+      );
+    });
+  const headerHeight = Math.max(
+    180,
+    headerRows.reduce((height, row) => height + row.lineHeight, 0) + 52,
+  );
+  const metaRows = [
+    [
+      { label: "NOMOR PO", value: order.number || "-" },
+      { label: "TANGGAL PO", value: formatDateID(order.date) },
+    ],
+    [
+      {
+        label: "PORSI BESAR",
+        value: Number(akg.porsiBesar || 0).toLocaleString("id-ID"),
+      },
+      {
+        label: "PORSI KECIL",
+        value: Number(akg.porsiKecil || 0).toLocaleString("id-ID"),
+      },
+    ],
+  ];
+  const akgDetails = [
+    {
+      title: "AKG PORSI BESAR",
+      text: `Energi ${akgPorsiBesar.energi ?? "-"} kkal · Protein ${akgPorsiBesar.protein ?? "-"} g · Lemak ${akgPorsiBesar.lemak ?? "-"} g · Karbohidrat ${akgPorsiBesar.karbohidrat ?? "-"} g · Serat ${akgPorsiBesar.serat ?? "-"} g`,
+    },
+    {
+      title: "AKG PORSI KECIL",
+      text: `Energi ${akgPorsiKecil.energi ?? "-"} kkal · Protein ${akgPorsiKecil.protein ?? "-"} g · Lemak ${akgPorsiKecil.lemak ?? "-"} g · Karbohidrat ${akgPorsiKecil.karbohidrat ?? "-"} g · Serat ${akgPorsiKecil.serat ?? "-"} g`,
+    },
+  ];
+  const detailsPadding = 20;
+  const detailsGap = 14;
+  const detailsColumnWidth =
+    (contentWidth - detailsPadding * 2 - detailsGap) / 2;
+  const detailsFieldHeight = 70;
+  const akgTextLines = akgDetails.map((detail) => {
+    context.font = "16px Arial, sans-serif";
+    return wrapCanvasText(context, detail.text, detailsColumnWidth - 28);
+  });
+  const akgCardHeight = Math.max(
+    98,
+    52 + Math.max(...akgTextLines.map((lines) => lines.length)) * 22,
+  );
+  const detailsCardHeight =
+    detailsPadding * 2 +
+    detailsFieldHeight * 2 +
+    detailsGap * 2 +
+    akgCardHeight;
+  const supplierGroupsByKey = new Map();
+  order.items.forEach((item, index) => {
+    const supplierName = String(item.supplier?.nama || "Supplier").trim();
+    const key = String(item.supplier?.id || supplierName).toLocaleLowerCase(
+      "id-ID",
+    );
+    if (!supplierGroupsByKey.has(key))
+      supplierGroupsByKey.set(key, { name: supplierName, items: [] });
+    supplierGroupsByKey.get(key).items.push({ item, index });
+  });
+  const supplierGroups = [...supplierGroupsByKey.values()];
+  context.font = "bold 20px Arial, sans-serif";
+  supplierGroups.forEach((group) => {
+    group.rows = group.items.map(({ item, index }) => {
+      const values = [
+        String(index + 1),
+        item.nama || "-",
+        item.merek || item.merk || item.brand || "",
+        formatRupiah(item.hargaSatuan),
+        Number(item.jumlah || 0).toLocaleString("id-ID"),
+        item.keterangan || item.catatan || item.satuan || "-",
+      ];
+      const cells = values.map((value, cellIndex) =>
+        wrapCanvasText(
+          context,
+          value,
+          columns[cellIndex].width - (cellIndex === 0 ? 20 : 36),
+        ),
+      );
+      return {
+        cells,
+        height: Math.max(76, ...cells.map((lines) => lines.length * 30 + 28)),
+      };
+    });
+  });
+  const titleHeight = headerHeight + 105;
+  const dateBannerHeight = 46;
+  const menuBannerHeight = 48;
+  const bannerSpacing = 24;
+  const detailsHeight = detailsCardHeight + 26;
+  const tableTop =
+    margin +
+    titleHeight +
+    dateBannerHeight +
+    menuBannerHeight +
+    bannerSpacing +
+    detailsHeight;
+  const tableHeaderHeight = 62;
+  const supplierHeaderHeight = 56;
+  const rowsHeight = supplierGroups.reduce(
+    (sum, group) =>
+      sum +
+      supplierHeaderHeight +
+      group.rows.reduce((rowSum, row) => rowSum + row.height, 0),
+    0,
+  );
+  const noteLines = order.catatan
+    ? wrapCanvasText(context, `Catatan: ${order.catatan}`, contentWidth)
+    : [];
+  const footerHeight = 80 + noteLines.length * 30;
+  canvas.height =
+    tableTop + tableHeaderHeight + rowsHeight + footerHeight + margin;
+  context = canvas.getContext("2d");
+  if (!context) throw new Error("Browser tidak dapat menggambar gambar PO.");
+
+  context.fillStyle = "#f1f5f9";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#ffffff";
+  context.fillRect(
+    margin,
+    margin,
+    width - margin * 2,
+    canvas.height - margin * 2,
+  );
+
+  const logoSize = 112;
+  const headerTextWidth = contentWidth - (leftLogo ? logoSize + 24 : 0) - (rightLogo ? logoSize + 24 : 0);
+  const headerTextX = contentX + (leftLogo ? logoSize + 24 : 0);
+  const drawHeaderLogo = (image, x) => {
+    if (!image) return;
+    const scale = Math.min(logoSize / image.width, logoSize / image.height);
+    const logoWidth = image.width * scale;
+    const logoHeight = image.height * scale;
+    context.drawImage(
+      image,
+      x + (logoSize - logoWidth) / 2,
+      margin + (headerHeight - logoHeight) / 2,
+      logoWidth,
+      logoHeight,
+    );
+  };
+  drawHeaderLogo(leftLogo, contentX);
+  drawHeaderLogo(
+    rightLogo,
+    contentX + contentWidth - (rightLogo ? logoSize : 0),
+  );
+  let headerTextY =
+    margin + (headerHeight - headerRows.reduce((sum, row) => sum + row.lineHeight, 0)) / 2;
+  context.textAlign = "center";
+  headerRows.forEach((row) => {
+    context.font = row.font;
+    context.fillStyle = "#0f172a";
+    context.fillText(
+      row.text,
+      headerTextX + headerTextWidth / 2,
+      headerTextY + row.lineHeight - 6,
+      headerTextWidth,
+    );
+    headerTextY += row.lineHeight;
+  });
+  const headerRuleY = margin + headerHeight;
+  context.strokeStyle = "#0f172a";
+  context.lineWidth = 3;
+  context.beginPath();
+  context.moveTo(contentX, headerRuleY);
+  context.lineTo(contentX + contentWidth, headerRuleY);
+  context.stroke();
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(contentX, headerRuleY + 7);
+  context.lineTo(contentX + contentWidth, headerRuleY + 7);
+  context.stroke();
+  context.fillStyle = "#0f172a";
+  context.font = "bold 30px Arial, sans-serif";
+  context.textAlign = "center";
+  context.fillText(
+    "SURAT PESANAN (PURCHASE ORDER)",
+    contentX + contentWidth / 2,
+    headerRuleY + 56,
+  );
+
+  let y = margin + titleHeight;
+  const dateBanner =
+    `TANGGAL MENU: ${formatDateID(order.menuDate)}`.toLocaleUpperCase("id-ID");
+  context.fillStyle = "#f58231";
+  context.fillRect(contentX, y, contentWidth, dateBannerHeight);
+  context.font = "bold 22px Arial, sans-serif";
+  context.fillStyle = "#111827";
+  context.textAlign = "center";
+  context.fillText(
+    dateBanner,
+    contentX + contentWidth / 2,
+    y + 31,
+    contentWidth - 24,
+  );
+  y += dateBannerHeight;
+  context.fillStyle = "#fbd0ac";
+  context.fillRect(contentX, y, contentWidth, menuBannerHeight);
+  context.font = "italic bold 22px Arial, sans-serif";
+  context.fillStyle = "#111827";
+  context.fillText(
+    order.menuName || "-",
+    contentX + contentWidth / 2,
+    y + 32,
+    contentWidth - 24,
+  );
+  y += menuBannerHeight + bannerSpacing;
+  context.fillStyle = "#f8fafc";
+  context.fillRect(contentX, y, contentWidth, detailsCardHeight);
+  context.strokeStyle = "#cbd5e1";
+  context.lineWidth = 1.5;
+  context.strokeRect(contentX, y, contentWidth, detailsCardHeight);
+  const detailsColumnX = [
+    contentX + detailsPadding,
+    contentX + detailsPadding + detailsColumnWidth + detailsGap,
+  ];
+  let detailsRowY = y + detailsPadding;
+  metaRows.forEach((row) => {
+    row.forEach((field, columnIndex) => {
+      const fieldX = detailsColumnX[columnIndex];
+      context.fillStyle = "#ffffff";
+      context.fillRect(
+        fieldX,
+        detailsRowY,
+        detailsColumnWidth,
+        detailsFieldHeight,
+      );
+      context.strokeStyle = "#e2e8f0";
+      context.lineWidth = 1;
+      context.strokeRect(
+        fieldX,
+        detailsRowY,
+        detailsColumnWidth,
+        detailsFieldHeight,
+      );
+      context.textAlign = "left";
+      context.fillStyle = "#64748b";
+      context.font = "bold 14px Arial, sans-serif";
+      context.fillText(field.label, fieldX + 14, detailsRowY + 25);
+      context.fillStyle = "#0f172a";
+      context.font = "bold 19px Arial, sans-serif";
+      context.fillText(
+        String(field.value),
+        fieldX + 14,
+        detailsRowY + 52,
+        detailsColumnWidth - 28,
+      );
+    });
+    detailsRowY += detailsFieldHeight + detailsGap;
+  });
+  akgDetails.forEach((detail, index) => {
+    const cardX = detailsColumnX[index];
+    context.fillStyle = index === 0 ? "#fff7ed" : "#eff6ff";
+    context.fillRect(cardX, detailsRowY, detailsColumnWidth, akgCardHeight);
+    context.strokeStyle = "#cbd5e1";
+    context.lineWidth = 1;
+    context.strokeRect(cardX, detailsRowY, detailsColumnWidth, akgCardHeight);
+    context.textAlign = "left";
+    context.fillStyle = "#334155";
+    context.font = "bold 15px Arial, sans-serif";
+    context.fillText(detail.title, cardX + 14, detailsRowY + 25);
+    context.font = "16px Arial, sans-serif";
+    context.fillStyle = "#334155";
+    akgTextLines[index].forEach((line, lineIndex) => {
+      context.fillText(line, cardX + 14, detailsRowY + 51 + lineIndex * 22);
+    });
+  });
+  y += detailsCardHeight + 26;
+
+  const columnX = [contentX];
+  columns.forEach((column) => columnX.push(columnX[columnX.length - 1] + column.width));
+  context.fillStyle = "#f58231";
+  context.fillRect(contentX, y, contentWidth, tableHeaderHeight);
+  context.font = "bold 20px Arial, sans-serif";
+  context.fillStyle = "#111827";
+  columns.forEach((column, index) => {
+    context.textAlign =
+      column.align === "right"
+        ? "right"
+        : column.align === "center"
+          ? "center"
+          : "left";
+    const padding = column.align === "right" ? 18 : column.align === "center" ? 0 : 18;
+    const x = column.align === "center"
+      ? columnX[index] + column.width / 2
+      : column.align === "right"
+        ? columnX[index] + column.width - padding
+        : columnX[index] + padding;
+    context.fillText(column.title.toLocaleUpperCase("id-ID"), x, y + 38);
+  });
+  context.strokeStyle = "#111827";
+  context.lineWidth = 2;
+  context.strokeRect(contentX, y, contentWidth, tableHeaderHeight);
+  for (let index = 1; index < columnX.length - 1; index += 1) {
+    context.beginPath();
+    context.moveTo(columnX[index], y);
+    context.lineTo(columnX[index], y + tableHeaderHeight);
+    context.stroke();
+  }
+
+  y += tableHeaderHeight;
+  const supplierBandColors = ["#fbd0ac", "#cfe4f8", "#dcebd1"];
+  supplierGroups.forEach((group, groupIndex) => {
+    context.fillStyle =
+      supplierBandColors[groupIndex % supplierBandColors.length];
+    context.fillRect(contentX, y, contentWidth, supplierHeaderHeight);
+    context.strokeStyle = "#111827";
+    context.lineWidth = 1.5;
+    context.strokeRect(contentX, y, contentWidth, supplierHeaderHeight);
+    context.font = "bold 20px Arial, sans-serif";
+    context.fillStyle = "#111827";
+    context.textAlign = "left";
+    context.fillText(
+      `SUPPLIER ${group.name.toLocaleUpperCase("id-ID")}`,
+      contentX + 18,
+      y + 36,
+      contentWidth - 28,
+    );
+    y += supplierHeaderHeight;
+
+    group.rows.forEach((layout, rowIndex) => {
+      const rowHeight = layout.height;
+      context.fillStyle = rowIndex % 2 === 0 ? "#ffffff" : "#f8fafc";
+      context.fillRect(contentX, y, contentWidth, rowHeight);
+      context.font = "bold 20px Arial, sans-serif";
+      context.fillStyle = "#111827";
+      layout.cells.forEach((lines, cellIndex) => {
+        const column = columns[cellIndex];
+        context.textAlign =
+          column.align === "right"
+            ? "right"
+            : column.align === "center"
+              ? "center"
+              : "left";
+        const padding =
+          column.align === "right" ? 18 : column.align === "center" ? 0 : 18;
+        const x =
+          column.align === "center"
+            ? columnX[cellIndex] + column.width / 2
+            : column.align === "right"
+              ? columnX[cellIndex] + column.width - padding
+              : columnX[cellIndex] + padding;
+        lines.forEach((line, lineIndex) => {
+          context.fillText(line, x, y + 40 + lineIndex * 30);
+        });
+      });
+      context.strokeStyle = "#111827";
+      context.lineWidth = 1;
+      context.strokeRect(contentX, y, contentWidth, rowHeight);
+      for (let index = 1; index < columnX.length - 1; index += 1) {
+        context.beginPath();
+        context.moveTo(columnX[index], y);
+        context.lineTo(columnX[index], y + rowHeight);
+        context.stroke();
+      }
+      y += rowHeight;
+    });
+  });
+
+  y += 28;
+  context.textAlign = "left";
+  context.fillStyle = "#334155";
+  context.font = "22px Arial, sans-serif";
+  noteLines.forEach((line) => {
+    context.fillText(line, contentX + 8, y);
+    y += 30;
+  });
+  context.font = "16px Arial, sans-serif";
+  context.fillStyle = "#64748b";
+  context.fillText(
+    "Dibuat melalui Menu & PO MBG System",
+    contentX,
+    canvas.height - 24,
+  );
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Gambar PO gagal dibuat."));
+    }, "image/png");
+  });
+}
+
+function showPurchaseOrderShareModal(order, imageBlob) {
+  const modal = document.getElementById("purchaseOrderShareModal");
+  const preview = document.getElementById("purchaseOrderSharePreview");
+  if (!modal || !preview) {
+    throw new Error("Pratinjau gambar PO tidak tersedia.");
+  }
+  if (purchaseOrderShareObjectUrl) {
+    URL.revokeObjectURL(purchaseOrderShareObjectUrl);
+  }
+  purchaseOrderShareBlob = imageBlob;
+  purchaseOrderShareOrder = order;
+  purchaseOrderShareFilename = `PO-${String(order.number || "pesanan").replace(/[^a-z0-9_-]/gi, "-")}.png`;
+  purchaseOrderShareObjectUrl = URL.createObjectURL(imageBlob);
+  preview.src = purchaseOrderShareObjectUrl;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+}
+
+window.closePurchaseOrderShareModal = function () {
+  const modal = document.getElementById("purchaseOrderShareModal");
+  const preview = document.getElementById("purchaseOrderSharePreview");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  if (preview) preview.removeAttribute("src");
+  if (purchaseOrderShareObjectUrl) {
+    URL.revokeObjectURL(purchaseOrderShareObjectUrl);
+    purchaseOrderShareObjectUrl = "";
+  }
+  purchaseOrderShareBlob = null;
+  purchaseOrderShareOrder = null;
+};
+
+window.downloadPurchaseOrderImage = function () {
+  if (!purchaseOrderShareBlob) {
+    return showToast("Gambar PO belum tersedia untuk diunduh.", "error");
+  }
+  const downloadUrl = URL.createObjectURL(purchaseOrderShareBlob);
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.download = purchaseOrderShareFilename || "purchase-order.png";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+};
+
+window.sharePurchaseOrderImage = async function () {
+  if (!purchaseOrderShareBlob || !purchaseOrderShareOrder) {
+    return showToast("Gambar PO belum tersedia untuk dibagikan.", "error");
+  }
+  let file = null;
+  if (typeof File === "function") {
+    try {
+      file = new File([purchaseOrderShareBlob], purchaseOrderShareFilename, {
+        type: "image/png",
+      });
+    } catch (error) {
+      console.error("Browser gagal menyiapkan file gambar PO:", error);
+    }
+  }
+  const akg = purchaseOrderShareOrder.menuAkg || {};
+  const text = [
+    `PO ${purchaseOrderShareOrder.number}`,
+    `Menu: ${purchaseOrderShareOrder.menuName || "-"}`,
+    `Porsi besar: ${Number(akg.porsiBesar || 0).toLocaleString("id-ID")} | Porsi kecil: ${Number(akg.porsiKecil || 0).toLocaleString("id-ID")}`,
+    `Total: ${formatRupiah(purchaseOrderShareOrder.totalAmount)}`,
+  ].join("\n");
+
+  let supportsFileShare = false;
+  try {
+    supportsFileShare =
+      Boolean(file) &&
+      typeof navigator.share === "function" &&
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] });
+  } catch (error) {
+    console.error("Browser gagal memeriksa dukungan berbagi gambar:", error);
+  }
+  if (supportsFileShare) {
+    try {
+      await navigator.share({ files: [file], title: `PO ${purchaseOrderShareOrder.number}`, text });
+      window.closePurchaseOrderShareModal();
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      console.error("Gagal membagikan gambar PO:", error);
+    }
+  }
+
+  const phone =
+    purchaseOrderShareOrder.suppliers?.length === 1
+      ? purchaseOrderShareOrder.suppliers[0].kontak
+      : "";
+  const whatsappWindow = window.open(getWhatsAppUrl(text, phone), "_blank");
+  window.downloadPurchaseOrderImage();
+  if (!whatsappWindow) {
+    showToast(
+      "Gambar PO diunduh. Pop-up WhatsApp diblokir; buka WhatsApp dan lampirkan gambar tersebut.",
+      "error",
+    );
+    return;
+  }
+  showToast(
+    "Gambar PO diunduh. Lampirkan gambar tersebut di WhatsApp sebelum mengirim.",
+    "success",
+  );
+};
+
+window.createPurchaseOrder = async function (event) {
+  event.preventDefault();
+  const role = window.appState.access?.role;
+  if (
+    ![
+      USER_ROLES.SUPER_ADMIN,
+      USER_ROLES.LOGISTICS,
+      USER_ROLES.ASLAP,
+      USER_ROLES.NUTRITIONIST,
+    ].includes(role)
+  ) {
+    return showToast("Role Anda tidak dapat membuat Purchase Order", "error");
+  }
+  const date = document.getElementById("purchaseOrderDate").value;
+  const requestedMenuId = document.getElementById("purchaseOrderMenuId").value;
+  const requestedOrderId = document.getElementById("purchaseOrderId").value;
+  if (requestedOrderId && !window.appState.purchaseOrdersLoaded)
+    return showToast("Data PO masih dimuat. Coba kembali sebentar lagi.", "info");
+  const existingOrder = requestedOrderId
+    ? (window.appState.purchaseOrders || []).find(
+        (order) => String(order.id) === String(requestedOrderId),
+      )
+    : null;
+  if (requestedOrderId && !existingOrder)
+    return showToast(
+      "PO yang akan diedit tidak ditemukan. Muat ulang halaman lalu coba kembali.",
+      "error",
+    );
+  if (
+    existingOrder &&
+    String(existingOrder.menuId || "") !== String(requestedMenuId || "")
+  )
+    return showToast("PO tidak lagi terhubung dengan menu ini. Muat ulang halaman.", "error");
+  const menuDate = document.getElementById("purchaseOrderMenuDate").value;
+  const menuName = document.getElementById("purchaseOrderMenuName").value.trim();
+  if (!date || !menuDate || !menuName)
+    return showToast("Tanggal PO, tanggal menu, dan nama menu wajib diisi.", "error");
+  const menuPM = getMenuPMSnapshot(menuDate);
+  if (!menuPM.record) {
+    updatePurchaseOrderPMValues();
+    return showToast(
+      menuPM.message || "Data PM tidak tersedia untuk tanggal menu ini.",
+      menuPM.loading ? "info" : "error",
+    );
+  }
+  const akgPorsiBesar = readPurchaseOrderAkg("besar");
+  const akgPorsiKecil = readPurchaseOrderAkg("kecil");
+  if (!akgPorsiBesar || !akgPorsiKecil) {
+    return showToast(
+      "Lengkapi semua nilai AKG porsi besar dan porsi kecil dengan angka yang valid.",
+      "error",
+    );
+  }
+  if (
+    purchaseOrderPortionPhotos.besar.processing ||
+    purchaseOrderPortionPhotos.kecil.processing
+  ) {
+    return showToast("Tunggu sampai foto porsi selesai diproses.", "info");
+  }
+  const rows = [
+    ...document.querySelectorAll(
+      "#purchaseOrderItems [data-purchase-order-line]",
+    ),
+  ];
+  const items = rows.map((row) => {
+    const itemId =
+      row.querySelector(".purchase-order-item-select")?.value || "";
+    const item = getPurchaseOrderCatalogItem(itemId);
+    const quantity = Number(
+      row.querySelector(".purchase-order-item-quantity")?.value,
+    );
+    const supplier = getPurchaseOrderRowSupplier(row, item);
+    const price = getPurchaseOrderRowPrice(row, item);
+    const tipe = row.querySelector(".purchase-order-item-type")?.value || "";
+    return {
+      row,
+      item,
+      supplier,
+      jumlah: quantity,
+      hargaSatuan: price,
+      tipe,
+      subtotal: quantity * price,
+      existingBarangId: row.dataset.existingBarangId || "",
+    };
+  });
+  if (
+    !items.length ||
+    items.some(
+      (item) =>
+        !item.item ||
+        !item.supplier?.nama ||
+        !Number.isFinite(item.jumlah) ||
+        item.jumlah <= 0 ||
+        !Number.isFinite(item.hargaSatuan) ||
+        item.hargaSatuan < 0 ||
+        !Number.isFinite(item.subtotal) ||
+        !["Utama", "Tambahan"].includes(item.tipe),
+    )
+  )
+    return showToast(
+      "Pastikan barang memiliki supplier default dan harga di Master Barang, serta jumlah PO valid.",
+      "error",
+    );
+  if (new Set(items.map((item) => String(item.item.id))).size !== items.length)
+    return showToast(
+      "Barang yang sama cukup ditambahkan satu kali dalam satu PO.",
+      "error",
+    );
+
+  const existingMenu = window.appState.menus.find(
+    (menu) => String(menu.id) === String(requestedMenuId),
+  );
+  if (requestedMenuId && !existingMenu)
+    return showToast("Menu yang dipilih tidak lagi tersedia. Muat ulang halaman.", "error");
+
+  const menuRef = requestedMenuId
+    ? doc(db, "menus", requestedMenuId)
+    : doc(collection(db, "menus"));
+  const menuId = menuRef.id;
+  const largePhotoState = purchaseOrderPortionPhotos.besar;
+  const smallPhotoState = purchaseOrderPortionPhotos.kecil;
+  const largePhoto = largePhotoState.removed
+    ? ""
+    : largePhotoState.dataUrl || existingMenu?.fotoPorsiBesar || existingMenu?.fotoMenu || "";
+  const smallPhoto = smallPhotoState.removed
+    ? ""
+    : smallPhotoState.dataUrl || existingMenu?.fotoPorsiKecil || "";
+  const menuData = {
+    tanggal: menuDate,
+    namaMenu: menuName,
+    porsiBesar: Number(menuPM.record.porsiBesar || 0),
+    porsiKecil: Number(menuPM.record.porsiKecil || 0),
+    akgPorsiBesar,
+    akgPorsiKecil,
+    fotoPorsiBesar: largePhoto,
+    fotoPorsiBesarSizeBytes: largePhotoState.removed
+      ? 0
+      : largePhotoState.sizeBytes || existingMenu?.fotoPorsiBesarSizeBytes || existingMenu?.fotoMenuSizeBytes || 0,
+    fotoPorsiKecil: smallPhoto,
+    fotoPorsiKecilSizeBytes: smallPhotoState.removed
+      ? 0
+      : smallPhotoState.sizeBytes || existingMenu?.fotoPorsiKecilSizeBytes || 0,
+    fotoMenu: "",
+    fotoMenuSizeBytes: 0,
+    energi: akgPorsiBesar.energi,
+    protein: akgPorsiBesar.protein,
+    lemak: akgPorsiBesar.lemak,
+    karbohidrat: akgPorsiBesar.karbohidrat,
+    serat: akgPorsiBesar.serat,
+    updatedAt: new Date().toISOString(),
+    updatedBy: window.appState.user?.uid || "",
+    ...(!existingMenu
+      ? {
+          createdAt: new Date().toISOString(),
+          createdBy: window.appState.user?.uid || "",
+        }
+      : {}),
+  };
+
+  const supplierById = new Map();
+  items.forEach(({ supplier }) => {
+    const id = String(supplier.id);
+    if (!supplierById.has(id)) supplierById.set(id, supplier);
+  });
+  const suppliers = [...supplierById.values()].map((supplier) => ({
+    id: String(supplier.id),
+    nama: String(supplier.nama || ""),
+    alamat: String(supplier.alamat || supplier.address || ""),
+    kontak: String(supplier.kontak || ""),
+  }));
+  const primarySupplier =
+    suppliers.length === 1
+      ? suppliers[0]
+      : { id: "", nama: "Beberapa Supplier", alamat: "", kontak: "" };
+
+  const orderRef = existingOrder
+    ? doc(db, "purchase_orders", existingOrder.id)
+    : doc(collection(db, "purchase_orders"));
+  const number =
+    existingOrder?.number ||
+    `PO-${date.replace(/-/g, "")}-${orderRef.id.slice(-6).toUpperCase()}`;
+  const existingOrderItems = Array.isArray(existingOrder?.items)
+    ? existingOrder.items
+    : [];
+  const matchedItems = [];
+  const usedExistingItems = new Set();
+  items.forEach((entry) => {
+    const sameMasterItem = (savedItem) =>
+      savedItem.masterItemId
+        ? String(savedItem.masterItemId) === String(entry.item.id)
+        : String(savedItem.nama || "").trim().toLocaleLowerCase("id-ID") ===
+            String(entry.item.nama || "").trim().toLocaleLowerCase("id-ID") &&
+          String(savedItem.satuan || "") === String(entry.item.satuan || "");
+    const existingLine =
+      existingOrderItems.find(
+        (savedItem) =>
+          !usedExistingItems.has(savedItem) &&
+          entry.existingBarangId &&
+          String(savedItem.barangId || "") === entry.existingBarangId &&
+          sameMasterItem(savedItem),
+      ) ||
+      existingOrderItems.find(
+        (savedItem) =>
+          !usedExistingItems.has(savedItem) && sameMasterItem(savedItem),
+      ) ||
+      null;
+    if (existingLine) usedExistingItems.add(existingLine);
+    matchedItems.push({ ...entry, existingLine });
+  });
+  const removedOrderItems = existingOrderItems.filter(
+    (savedItem) => !usedExistingItems.has(savedItem),
+  );
+  const goodsRefs = matchedItems.map((entry) =>
+    entry.existingLine?.barangId
+      ? doc(db, "mbg_items", String(entry.existingLine.barangId))
+      : doc(collection(db, "mbg_items")),
+  );
+  const normalizedItems = matchedItems.map(
+    (
+      {
+        item,
+        supplier,
+        jumlah,
+        hargaSatuan,
+        tipe,
+        subtotal,
+        existingLine,
+      },
+      index,
+    ) => ({
+      barangId: goodsRefs[index].id,
+      masterItemId: String(item.id),
+      nama: String(existingLine?.nama || item.nama || "Barang"),
+      merek: String(
+        existingLine?.merek ??
+          item.merek ??
+          item.merk ??
+          item.brand ??
+          "",
+      ),
+      satuan: String(existingLine?.satuan ?? item.satuan ?? ""),
+      supplier: {
+        id: String(supplier.id),
+        nama: String(supplier.nama || ""),
+        alamat: String(supplier.alamat || supplier.address || ""),
+        kontak: String(supplier.kontak || ""),
+      },
+      jumlah,
+      hargaSatuan,
+      tipe,
+      subtotal,
+    }),
+  );
+  const menuAkg = {
+    porsiBesar: menuData.porsiBesar,
+    porsiKecil: menuData.porsiKecil,
+    akgPorsiBesar,
+    akgPorsiKecil,
+  };
+  const pagu = Number(menuPM.record.totalPagu || 0);
+  menuData.totalPagu = pagu;
+  const totalAmount = normalizedItems.reduce(
+    (sum, item) => sum + item.subtotal,
+    0,
+  );
+  const order = {
+    number,
+    date,
+    menuDate,
+    menuId,
+    menuName,
+    menuAkg,
+    supplier: primarySupplier,
+    suppliers,
+    items: normalizedItems,
+    pagu,
+    totalAmount,
+    sisaPagu: pagu === null ? null : pagu - totalAmount,
+    catatan: document.getElementById("purchaseOrderNote").value.trim(),
+    status: existingOrder?.status || "created",
+    ...(existingOrder
+      ? {
+          updatedAt: new Date().toISOString(),
+          updatedBy: window.appState.user?.uid || "",
+        }
+      : {
+          createdAt: new Date().toISOString(),
+          createdBy: window.appState.user?.uid || "",
+        }),
+  };
+  const action =
+    event.submitter?.dataset.action === "whatsapp"
+      ? "whatsapp"
+      : existingOrder
+        ? "update"
+        : "print";
+  const button =
+    event.submitter || document.getElementById("createPurchaseOrderBtn");
+  const otherSubmitButtons = [
+    ...document.querySelectorAll("#purchaseOrderForm button[type='submit']"),
+  ].filter((submitButton) => submitButton !== button);
+  const outputWindow = action === "print" ? window.open("", "_blank") : null;
+  setButtonLoading(
+    button,
+    true,
+    existingOrder ? "Memperbarui..." : "Menyimpan...",
+  );
+  otherSubmitButtons.forEach((submitButton) => {
+    submitButton.disabled = true;
+  });
+  try {
+    const referencedGoodsIds = [
+      ...new Set(
+        [
+          ...matchedItems.map((entry) => entry.existingLine?.barangId),
+          ...removedOrderItems.map((item) => item.barangId),
+        ].filter(Boolean),
+      ),
+    ];
+    const hasOperationalHistory = (record) =>
+      Boolean(
+        record &&
+          (record.statusAdmin === "ACC" ||
+            record.statusSuperAdmin === "ACC" ||
+            Number(record.datang || 0) > 0 ||
+            (Array.isArray(record.arrivalHistory) &&
+              record.arrivalHistory.length > 0) ||
+            (Array.isArray(record.stockHistory) &&
+              record.stockHistory.length > 0)),
+      );
+    const queueWrites = (writer, goodsById) => {
+      const changedProtectedItem = matchedItems.find((entry) => {
+        if (!entry.existingLine?.barangId) return false;
+        const currentRecord = goodsById.get(
+          String(entry.existingLine.barangId),
+        );
+        if (!hasOperationalHistory(currentRecord)) return false;
+        const savedItem = entry.existingLine;
+        const savedSupplier = savedItem.supplier || {};
+        return (
+          Number(savedItem.jumlah) !== entry.jumlah ||
+          Number(savedItem.hargaSatuan) !== entry.hargaSatuan ||
+          String(savedItem.tipe || "") !== entry.tipe ||
+          String(savedItem.supplier?.id || "") !== String(entry.supplier.id || "") ||
+          String(savedSupplier.nama || "") !== String(entry.supplier.nama || "") ||
+          String(existingOrder.menuDate || "") !== String(menuDate)
+        );
+      });
+      const removedProtectedItem = removedOrderItems.find((savedItem) =>
+        savedItem.barangId
+          ? hasOperationalHistory(
+              goodsById.get(String(savedItem.barangId)),
+            )
+          : false,
+      );
+      if (changedProtectedItem || removedProtectedItem) {
+        const error = new Error(
+          "PO tidak dapat mengubah atau menghapus barang yang sudah disetujui, diterima, atau memiliki riwayat stok. Pertahankan barang tersebut lalu simpan perubahan lainnya.",
+        );
+        error.code = "po-items-protected";
+        throw error;
+      }
+
+      writer.set(menuRef, menuData, { merge: true });
+      if (existingOrder) writer.set(orderRef, order, { merge: true });
+      else writer.set(orderRef, order);
+      matchedItems.forEach(
+        ({ item, jumlah, hargaSatuan, tipe, existingLine }, index) => {
+          const goodsRef = goodsRefs[index];
+          const previousGoods = goodsById.get(goodsRef.id);
+          const goodsData = {
+            id: goodsRef.id,
+            nama: String(existingLine?.nama || item.nama || "Barang"),
+            masterItemId: String(item.id),
+            kategoriBarang: "bahan_baku",
+            tanggal: menuDate,
+            tipe,
+            harga: hargaSatuan,
+            kebutuhan: jumlah,
+            satuan: String(existingLine?.satuan ?? item.satuan ?? ""),
+            purchaseOrderId: orderRef.id,
+            purchaseOrderNumber: number,
+            updatedAt: new Date().toISOString(),
+          };
+          if (!previousGoods) {
+            Object.assign(goodsData, {
+              datang: 0,
+              stockHistory: [],
+              arrivalHistory: [],
+              statusAdmin: "Pending",
+              statusSuperAdmin: "Pending",
+              img: "",
+              createdAt: new Date().toISOString(),
+            });
+          }
+          writer.set(goodsRef, goodsData, { merge: true });
+        },
+      );
+      removedOrderItems.forEach((savedItem) => {
+        if (savedItem.barangId)
+          writer.delete(doc(db, "mbg_items", String(savedItem.barangId)));
+      });
+    };
+
+    if (existingOrder) {
+      await runTransaction(db, async (transaction) => {
+        const snapshots = await Promise.all([
+          transaction.get(orderRef),
+          ...referencedGoodsIds.map((goodsId) =>
+            transaction.get(doc(db, "mbg_items", String(goodsId))),
+          ),
+        ]);
+        const orderSnapshot = snapshots[0];
+        if (!orderSnapshot.exists()) {
+          const error = new Error(
+            "PO ini sudah dihapus. Muat ulang halaman sebelum mengedit.",
+          );
+          error.code = "po-changed";
+          throw error;
+        }
+        const currentOrder = orderSnapshot.data();
+        const sameStoredValue = (left, right) =>
+          typeof left?.toMillis === "function" &&
+          typeof right?.toMillis === "function"
+            ? left.toMillis() === right.toMillis()
+            : left === right;
+        if (
+          currentOrder.number !== existingOrder.number ||
+          currentOrder.menuId !== existingOrder.menuId ||
+          !sameStoredValue(currentOrder.createdAt, existingOrder.createdAt) ||
+          currentOrder.createdBy !== existingOrder.createdBy ||
+          !sameStoredValue(currentOrder.updatedAt, existingOrder.updatedAt)
+        ) {
+          const error = new Error(
+            "PO berubah sejak formulir dibuka. Muat ulang halaman sebelum menyimpan kembali.",
+          );
+          error.code = "po-changed";
+          throw error;
+        }
+        const goodsById = new Map(
+          referencedGoodsIds.map((goodsId, index) => [
+            String(goodsId),
+            snapshots[index + 1].exists()
+              ? snapshots[index + 1].data()
+              : null,
+          ]),
+        );
+        queueWrites(transaction, goodsById);
+      });
+    } else {
+      const batch = writeBatch(db);
+      queueWrites(batch, new Map());
+      await batch.commit();
+    }
+    window.closePurchaseOrderModal();
+    showToast(
+      existingOrder
+        ? `Menu dan PO ${number} berhasil diperbarui.`
+        : `Menu dan PO ${number} berhasil disimpan; ${items.length} barang ditambahkan ke Kelola Barang.`,
+      "success",
+    );
+    if (action === "whatsapp") {
+      try {
+        const imageBlob = await buildPurchaseOrderShareImage(order);
+        showPurchaseOrderShareModal(order, imageBlob);
+      } catch (imageError) {
+        console.error("Gagal menyiapkan gambar Purchase Order:", imageError);
+        showToast(
+          "PO tersimpan, tetapi gambar gagal disiapkan. Silakan coba lagi.",
+          "error",
+        );
+      }
+    } else if (action === "print" && outputWindow) {
+      outputWindow.document.open();
+      outputWindow.document.write(buildPurchaseOrderPrintHtml(order));
+      outputWindow.document.close();
+    } else if (action === "print") {
+      showToast("PO tersimpan, tetapi jendela cetak diblokir. Izinkan pop-up browser.", "error");
+    }
+  } catch (error) {
+    outputWindow?.close();
+    if (!["po-items-protected", "po-changed"].includes(error.code))
+      console.error("Gagal menyimpan Menu, PO, dan bahan baku:", error);
+    showToast(error.message || "Menu, PO, dan bahan baku gagal disimpan ke Firebase.", "error");
+  } finally {
+    setButtonLoading(button, false);
+    otherSubmitButtons.forEach((submitButton) => {
+      submitButton.disabled = false;
+    });
+  }
+};
+
 function renderLimbahTable() {
   const tbody = document.getElementById("limbahTableBody");
   const search = document.getElementById("limbahSearch");
   if (!tbody) return;
+  const readOnly = [USER_ROLES.NUTRITIONIST, USER_ROLES.ACCOUNTANT].includes(window.appState.access?.role);
+  document.querySelector('button[onclick="openLimbahModal()"]')?.classList.toggle("hidden", readOnly);
   if (!window.appState.limbahLoaded) {
     tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-10 text-center text-sky-700"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat data limbah dari Firebase...</td></tr>`;
     return;
@@ -6068,7 +9819,7 @@ function renderLimbahTable() {
       const photos = Array.isArray(item.fotoLimbah)
         ? item.fotoLimbah.slice(0, 4)
         : [];
-      return `<tr class="hover:bg-slate-50/80"><td class="px-5 py-4 whitespace-nowrap">${escapeHtml(formatDateID(item.tanggal || String(item.createdAt || "").slice(0, 10)) || "-")}</td><td class="px-5 py-3"><div class="flex gap-1">${photos.length ? photos.map((photo, index) => `<img src="${escapeHtml(photo.dataUrl || "")}" alt="Foto ${escapeHtml(item.nama || "limbah")} ${index + 1}" loading="lazy" class="h-12 w-14 rounded-lg border border-slate-200 object-cover"/>`).join("") : '<span class="flex h-12 w-14 items-center justify-center rounded-lg bg-slate-50 text-slate-300"><i class="fa-solid fa-recycle"></i></span>'}</div></td><td class="px-5 py-4 font-bold text-slate-800">${escapeHtml(item.nama || "-")}</td><td class="px-5 py-4">${escapeHtml(Number(item.berat || 0).toLocaleString("id-ID", { maximumFractionDigits: 3 }))} kg</td><td class="px-5 py-4 text-right whitespace-nowrap"><button type="button" onclick="viewLimbah('${escapeHtml(item.id)}')" class="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg" title="Lihat limbah"><i class="fa-solid fa-eye"></i></button><button type="button" onclick="editLimbah('${escapeHtml(item.id)}')" class="p-2 text-sky-600 hover:bg-sky-50 rounded-lg" title="Edit limbah"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteLimbah('${escapeHtml(item.id)}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Hapus limbah"><i class="fa-solid fa-trash-can"></i></button></td></tr>`;
+      return `<tr class="hover:bg-slate-50/80"><td class="px-5 py-4 whitespace-nowrap">${escapeHtml(formatDateID(item.tanggal || String(item.createdAt || "").slice(0, 10)) || "-")}</td><td class="px-5 py-3"><div class="flex gap-1">${photos.length ? photos.map((photo, index) => `<img src="${escapeHtml(photo.dataUrl || "")}" alt="Foto ${escapeHtml(item.nama || "limbah")} ${index + 1}" loading="lazy" class="h-12 w-14 rounded-lg border border-slate-200 object-cover"/>`).join("") : '<span class="flex h-12 w-14 items-center justify-center rounded-lg bg-slate-50 text-slate-300"><i class="fa-solid fa-recycle"></i></span>'}</div></td><td class="px-5 py-4 font-bold text-slate-800">${escapeHtml(item.nama || "-")}</td><td class="px-5 py-4">${escapeHtml(Number(item.berat || 0).toLocaleString("id-ID", { maximumFractionDigits: 3 }))} kg</td><td class="px-5 py-4 text-right whitespace-nowrap"><button type="button" onclick="viewLimbah('${escapeHtml(item.id)}')" class="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg" title="Lihat limbah"><i class="fa-solid fa-eye"></i></button>${readOnly ? "" : `<button type="button" onclick="editLimbah('${escapeHtml(item.id)}')" class="p-2 text-sky-600 hover:bg-sky-50 rounded-lg" title="Edit limbah"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteLimbah('${escapeHtml(item.id)}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Hapus limbah"><i class="fa-solid fa-trash-can"></i></button>`}</td></tr>`;
     })
     .join("");
   renderLimbahPagination(items.length);
@@ -6152,6 +9903,7 @@ window.removeLimbahPhoto = function (index) {
 };
 
 window.openLimbahModal = function (id = "") {
+  if (!requireEditPermission("Role Anda hanya dapat melihat data limbah")) return;
   const form = document.getElementById("formLimbah");
   if (!form) return;
   form.reset();
@@ -6223,6 +9975,7 @@ window.closeLimbahView = function () {
 
 window.saveLimbah = async function (event) {
   event.preventDefault();
+  if (!requireEditPermission("Role Anda hanya dapat melihat data limbah")) return;
   const nama = document.getElementById("limbahNama").value.trim();
   const tanggal = document.getElementById("limbahTanggal").value;
   const berat = Number(document.getElementById("limbahBerat").value);
@@ -6268,6 +10021,7 @@ window.saveLimbah = async function (event) {
 };
 
 window.deleteLimbah = async function (id) {
+  if (!requireEditPermission("Role Anda hanya dapat melihat data limbah")) return;
   const item = window.appState.limbah.find((entry) => entry.id === id);
   if (!item || !window.confirm(`Hapus data limbah "${item.nama}"?`)) return;
   try {
@@ -6340,14 +10094,11 @@ function renderUsersTable() {
         const isSelf =
           normalizeAccountEmail(account.email || account.id) ===
           normalizeAccountEmail(window.appState.user?.email);
-        const roleLabel =
-          account.role === USER_ROLES.SUPER_ADMIN
-            ? "Super Admin"
-            : "Admin Logistik";
+        const roleLabel = getRoleLabel(account.role);
         const accountKey = encodeURIComponent(account.id);
         return `<tr class="hover:bg-slate-50/80">
         <td class="px-5 py-4 font-semibold text-slate-800">${escapeHtml(account.email || account.id)} ${isSelf ? '<span class="ml-1 text-[10px] text-sky-600">(Anda)</span>' : ""}</td>
-        <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-[10px] font-bold ${account.role === USER_ROLES.SUPER_ADMIN ? "bg-violet-100 text-violet-700" : "bg-sky-100 text-sky-700"}">${roleLabel}</span></td>
+        <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-[10px] font-bold ${account.role === USER_ROLES.SUPER_ADMIN ? "bg-violet-100 text-violet-700" : account.role === USER_ROLES.ASLAP ? "bg-emerald-100 text-emerald-700" : account.role === USER_ROLES.NUTRITIONIST ? "bg-amber-100 text-amber-700" : account.role === USER_ROLES.ACCOUNTANT ? "bg-indigo-100 text-indigo-700" : "bg-sky-100 text-sky-700"}">${roleLabel}</span></td>
         <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-[10px] font-bold ${account.active === true ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}">${account.active === true ? "Aktif" : "Nonaktif"}</span></td>
         <td class="px-5 py-4 text-slate-500">${escapeHtml(account.createdAt ? formatDateID(String(account.createdAt).slice(0, 10)) : "-")}</td>
         <td class="px-5 py-4 text-right whitespace-nowrap">
@@ -6443,7 +10194,7 @@ window.saveAppUser = async function (event) {
   if (
     !email ||
     !email.includes("@") ||
-    ![USER_ROLES.SUPER_ADMIN, USER_ROLES.LOGISTICS].includes(role)
+    !Object.values(USER_ROLES).includes(role)
   ) {
     showToast("Email Google atau role tidak valid", "error");
     return;
@@ -6675,6 +10426,14 @@ function formatRouteDuration(seconds) {
 function renderPMCards() {
   const container = document.getElementById("pmCardsContainer");
   if (!container) return;
+  const canEdit = canEditPM();
+  updateActivePmBastCount();
+  document.querySelectorAll('#view-pm .pm-card-actions')
+    .forEach((element) => element.classList.toggle("hidden", !canEdit));
+  document.querySelectorAll('button[onclick="openModalPM()"]')
+    .forEach((button) => button.classList.toggle("hidden", !canEdit));
+  document.querySelectorAll('button[onclick="saveDailyPMSnapshot()"]')
+    .forEach((button) => button.classList.toggle("hidden", !canEdit));
 
   renderPMMap();
   renderPMSummary();
@@ -6719,8 +10478,9 @@ function renderPMCards() {
                 SMA: "bg-rose-500",
                 B3: "bg-emerald-500",
               }[pm.jenis] || "bg-sky-500";
-            const cardTotal = getPMTotal(pm);
-            const mitraIncentive = cardTotal * 2000;
+      const cardTotal = getPMTotal(pm);
+      const samplePortions = getPorsiSampelPM(pm);
+            const mitraIncentive = (cardTotal + samplePortions) * 2000;
             const pmCoordinates = getPMCoordinates(pm);
             const routeMetric = routeMetrics?.byId?.[String(pm.id)];
             const routeIsLoading = Boolean(
@@ -6762,18 +10522,18 @@ function renderPMCards() {
           </div>
           <div class="pm-card-title">
             <div><h4>${pm.nama || "-"}</h4><p><i class="fa-solid fa-location-dot"></i>${pm.lokasi || "Lokasi belum diisi"}</p></div>
-            <div class="pm-total"><b>${cardTotal.toLocaleString("id-ID")}</b><span>Total Porsi</span></div>
+            <div class="pm-total"><b>${(cardTotal + samplePortions).toLocaleString("id-ID")}</b><span>Total Porsi</span></div>
           </div>
-          <div class="pm-card-stats">${stats}</div>
-          <div class="pm-card-incentive"><div><span>Insentif Mitra</span><small>${cardTotal.toLocaleString("id-ID")} penerima × Rp2.000</small></div><b>Rp ${mitraIncentive.toLocaleString("id-ID")}</b></div>
+          <div class="pm-card-stats">${stats}${samplePortions ? `<div><b>${samplePortions}</b><span>Porsi sampel</span></div>` : ""}</div>
+          <div class="pm-card-incentive"><div><span>Insentif Mitra</span><small>${(cardTotal + samplePortions).toLocaleString("id-ID")} porsi × Rp2.000</small></div><b>Rp ${mitraIncentive.toLocaleString("id-ID")}</b></div>
           <p class="pm-card-breakdown">${breakdown}</p>
           <div class="pm-card-coordinates"><i class="fa-solid fa-location-crosshairs"></i>${pm.latitude ?? "-"}, ${pm.longitude ?? "-"}</div>
           <div class="pm-card-travel"><div class="pm-travel-icon"><i class="fa-solid fa-route"></i></div><div class="pm-travel-content"><span class="pm-travel-label">Rute perjalanan</span><p class="pm-travel-info">${travelInfo}</p>${directionUrl ? `<a class="pm-direction-button" href="${directionUrl}" target="_blank" rel="noopener"><i class="fa-solid fa-diamond-turn-right"></i><span>Buka petunjuk arah</span><i class="fa-solid fa-arrow-up-right-from-square pm-direction-external"></i></a>` : ""}</div></div>
-          <div class="pm-card-actions">
+          ${canEdit ? `<div class="pm-card-actions">
             <button onclick="editPM('${pm.id}')" class="pm-edit-button"><i class="fa-solid fa-pen-to-square"></i>Edit Data</button>
             <button onclick="togglePMStatus('${pm.id}')" class="rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-700" title="Nonaktifkan PM"><i class="fa-solid fa-ban mr-1"></i>Nonaktifkan</button>
             <button onclick="promptDelete('pm', '${pm.id}', '${pm.nama || "PM"}')" class="pm-delete-button" title="Hapus PM"><i class="fa-solid fa-trash-can"></i></button>
-          </div>
+          </div>` : ""}
         </article>
       `;
           })
@@ -6797,6 +10557,25 @@ function getPMTotal(pm) {
     );
   }
   return Number(pm.target || 0) + Number(pm.guruTendik || 0);
+}
+
+function getPorsiSampelPM(pm) {
+  if ((pm.status || "Aktif") !== "Aktif") return 0;
+  if (["SD", "TK", "SMP", "SMA"].includes(pm.jenis)) return 2;
+  if (pm.jenis === "B3") return 1;
+  return 0;
+}
+
+function getPorsiBesarPM(pm) {
+  if (pm.jenis === "SD")
+    return Number(pm.kelas46 || 0) + Number(pm.guruTendik || 0) + getPorsiSampelPM(pm);
+  if (pm.jenis === "B3")
+    return Number(pm.bumil || 0) + Number(pm.busui || 0) + getPorsiSampelPM(pm);
+  if (["SMP", "SMA"].includes(pm.jenis))
+    return Number(pm.target || 0) + Number(pm.guruTendik || 0) + getPorsiSampelPM(pm);
+  if (pm.jenis === "TK")
+    return Number(pm.guruTendik || 0) + getPorsiSampelPM(pm);
+  return 0;
 }
 
 function renderPMMap() {
@@ -6867,7 +10646,7 @@ function renderPMMap() {
       });
       window.L.marker([latitude, longitude], { icon: markerIcon })
         .bindPopup(
-          `<div class="pm-map-popup"><strong>${pm.nama || "Penerima Manfaat"}</strong><span>${pm.jenis || "PM"} &middot; ${pm.lokasi || "-"}</span><b>${getPMTotal(pm).toLocaleString("id-ID")} porsi total</b><button onclick="editPM('${pm.id}')">Edit data</button></div>`,
+          `<div class="pm-map-popup"><strong>${pm.nama || "Penerima Manfaat"}</strong><span>${pm.jenis || "PM"} &middot; ${pm.lokasi || "-"}</span><b>${(getPMTotal(pm) + getPorsiSampelPM(pm)).toLocaleString("id-ID")} porsi total</b><button onclick="editPM('${pm.id}')">Edit data</button></div>`,
         )
         .addTo(window.appState.pmMapMarkers);
       bounds.push([latitude, longitude]);
@@ -6901,31 +10680,32 @@ function renderPMSummary() {
     .filter((pm) => (pm.status || "Aktif") === "Aktif")
     .forEach((pm) => {
       if (pm.jenis === "SD") {
-        porsiBesar += Number(pm.kelas46 || 0);
+        porsiBesar += getPorsiBesarPM(pm);
         porsiKecil += Number(pm.kelas13 || 0);
-        porsiBesar += Number(pm.guruTendik || 0);
       } else if (pm.jenis === "B3") {
-        porsiBesar += Number(pm.bumil || 0) + Number(pm.busui || 0);
+        porsiBesar += getPorsiBesarPM(pm);
         porsiKecil += Number(pm.balita || 0);
       } else if (["SMP", "SMA"].includes(pm.jenis)) {
-        porsiBesar += Number(pm.target || 0);
-        porsiBesar += Number(pm.guruTendik || 0);
+        porsiBesar += getPorsiBesarPM(pm);
       } else if (pm.jenis === "TK") {
         porsiKecil += Number(pm.target || 0);
-        porsiBesar += Number(pm.guruTendik || 0);
+        porsiBesar += getPorsiBesarPM(pm);
       }
     });
   const totalPagu = porsiBesar * 10000 + porsiKecil * 8000;
   const totalPenerima = window.appState.pms
     .filter((pm) => (pm.status || "Aktif") === "Aktif")
     .reduce((total, pm) => total + getPMTotal(pm), 0);
-  const totalInsentifMitra = totalPenerima * 2000;
+  const totalPorsiInsentif = window.appState.pms
+    .filter((pm) => (pm.status || "Aktif") === "Aktif")
+    .reduce((total, pm) => total + getPMTotal(pm) + getPorsiSampelPM(pm), 0);
+  const totalInsentifMitra = totalPorsiInsentif * 2000;
 
   container.innerHTML = `
     <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
       <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Porsi Besar</p>
       <p class="text-2xl font-extrabold text-emerald-600 mt-2">${porsiBesar.toLocaleString("id-ID")}</p>
-      <p class="text-[11px] text-slate-500 mt-1">Guru/Tendik TK-SMA, SD 4-6, SMP, SMA, Bumil, Busui</p>
+      <p class="text-[11px] text-slate-500 mt-1">Guru/Tendik, siswa, Bumil/Busui, dan sampel (2 porsi/sekolah; 1 porsi/Posyandu)</p>
     </div>
     <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
       <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Porsi Kecil</p>
@@ -6940,7 +10720,7 @@ function renderPMSummary() {
     <div class="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm">
       <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Insentif Mitra</p>
       <p class="text-2xl font-extrabold text-emerald-700 mt-2">Rp ${totalInsentifMitra.toLocaleString("id-ID")}</p>
-      <p class="text-[11px] text-slate-500 mt-1">${totalPenerima.toLocaleString("id-ID")} penerima aktif × Rp2.000</p>
+      <p class="text-[11px] text-slate-500 mt-1">${totalPorsiInsentif.toLocaleString("id-ID")} porsi (termasuk sampel) × Rp2.000</p>
     </div>
   `;
 }
@@ -6952,27 +10732,31 @@ function buildDailyPMSnapshot(pms, date) {
       let porsiBesar = 0;
       let porsiKecil = 0;
       if (pm.jenis === "SD") {
-        porsiBesar = Number(pm.kelas46 || 0) + Number(pm.guruTendik || 0);
+        porsiBesar = getPorsiBesarPM(pm);
         porsiKecil = Number(pm.kelas13 || 0);
       } else if (pm.jenis === "B3") {
-        porsiBesar = Number(pm.bumil || 0) + Number(pm.busui || 0);
+        porsiBesar = getPorsiBesarPM(pm);
         porsiKecil = Number(pm.balita || 0);
       } else if (["SMP", "SMA"].includes(pm.jenis)) {
-        porsiBesar = Number(pm.target || 0) + Number(pm.guruTendik || 0);
+        porsiBesar = getPorsiBesarPM(pm);
       } else if (pm.jenis === "TK") {
-        porsiBesar = Number(pm.guruTendik || 0);
+        porsiBesar = getPorsiBesarPM(pm);
         porsiKecil = Number(pm.target || 0);
       }
       const totalPenerima = getPMTotal(pm);
+      const jumlahSampel = getPorsiSampelPM(pm);
+      const totalPorsiInsentif = totalPenerima + jumlahSampel;
       return {
         pmId: String(pm.id),
         nama: pm.nama || "PM tanpa nama",
         jenis: pm.jenis || "PM",
         totalPenerima,
+        jumlahSampel,
+        totalPorsiInsentif,
         porsiBesar,
         porsiKecil,
         pagu: porsiBesar * 10000 + porsiKecil * 8000,
-        insentifMitra: totalPenerima * 2000,
+        insentifMitra: totalPorsiInsentif * 2000,
       };
     });
   const porsiBesar = pmDetails.reduce((sum, item) => sum + item.porsiBesar, 0);
@@ -6981,14 +10765,23 @@ function buildDailyPMSnapshot(pms, date) {
     (sum, item) => sum + item.totalPenerima,
     0,
   );
+  const totalSampel = pmDetails.reduce(
+    (sum, item) => sum + item.jumlahSampel,
+    0,
+  );
+  const totalPorsiInsentif = pmDetails.reduce(
+    (sum, item) => sum + item.totalPorsiInsentif,
+    0,
+  );
   return {
     date,
     pmCount: pmDetails.length,
     totalPenerima,
+    totalSampel,
     porsiBesar,
     porsiKecil,
     totalPagu: porsiBesar * 10000 + porsiKecil * 8000,
-    totalInsentifMitra: totalPenerima * 2000,
+    totalInsentifMitra: totalPorsiInsentif * 2000,
     pmDetails,
     updatedAt: new Date().toISOString(),
     updatedBy: normalizeAccountEmail(window.appState.user?.email),
@@ -7017,41 +10810,99 @@ function renderPMHistory(error = null) {
   const dateInput = document.getElementById("pmHistoryDate");
   if (dateInput && !dateInput.value) dateInput.value = getLocalDateString();
   if (!window.appState.pmDailyHistoryLoaded) {
-    tbody.innerHTML =
-      '<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat riwayat PM...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="px-5 py-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat riwayat PM...</td></tr>';
     return;
   }
   if (error) {
-    tbody.innerHTML =
-      '<tr><td colspan="7" class="px-5 py-8 text-center text-rose-600">Riwayat tidak dapat dimuat. Periksa aturan Firestore koleksi pm_daily_history.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="px-5 py-8 text-center text-rose-600">Riwayat tidak dapat dimuat. Periksa aturan Firestore koleksi pm_daily_history.</td></tr>';
     return;
   }
-  const records = [...(window.appState.pmDailyHistory || [])].sort((a, b) =>
-    String(b.date || b.id).localeCompare(String(a.date || a.id)),
-  );
+  const records = [...(window.appState.pmDailyHistory || [])].sort((a, b) => String(b.date || b.id).localeCompare(String(a.date || a.id)));
   if (!records.length) {
-    tbody.innerHTML =
-      '<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Belum ada rekap harian. Simpan data PM atau tekan “Rekap hari ini”.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="px-5 py-8 text-center text-slate-400">Belum ada rekap harian. Simpan data PM atau tekan "Rekap hari ini".</td></tr>';
     return;
   }
-  tbody.innerHTML = records
-    .map((record) => {
-      const date = String(record.date || record.id || "");
-      const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(date)
-        ? new Date(`${date}T00:00:00`).toLocaleDateString("id-ID", {
-            dateStyle: "long",
-          })
-        : date;
-      const details = Array.isArray(record.pmDetails) ? record.pmDetails : [];
-      const detailMarkup = details.length
-        ? `<details class="mt-1"><summary class="cursor-pointer text-[10px] font-semibold text-sky-700">Lihat rincian PM</summary><div class="mt-2 space-y-1">${details.map((item) => `<div class="flex flex-wrap justify-between gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-2 py-1.5"><span>${escapeHtml(item.nama)} · ${escapeHtml(item.jenis)} · ${Number(item.totalPenerima || 0).toLocaleString("id-ID")} penerima</span><span>Pagu ${formatRupiah(item.pagu)} · Insentif ${formatRupiah(item.insentifMitra)}</span></div>`).join("")}</div></details>`
-        : "";
-      return `<tr class="border-t border-slate-100 align-top"><td class="px-5 py-3 font-semibold text-slate-700">${escapeHtml(dateLabel)}${detailMarkup}</td><td class="px-5 py-3 text-right">${Number(record.pmCount || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold">${Number(record.totalPenerima || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right">${Number(record.porsiBesar || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right">${Number(record.porsiKecil || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold text-amber-700">${formatRupiah(record.totalPagu || 0)}</td><td class="px-5 py-3 text-right font-semibold text-emerald-700">${formatRupiah(record.totalInsentifMitra || 0)}</td></tr>`;
-    })
-    .join("");
+  tbody.innerHTML = records.map((record) => {
+    const date = String(record.date || record.id || "");
+    const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? new Date(`${date}T00:00:00`).toLocaleDateString("id-ID", { dateStyle: "long" })
+      : date;
+    const details = Array.isArray(record.pmDetails) ? record.pmDetails : [];
+    const samplesFor = (item) => Number(
+      item.jumlahSampel ?? Math.max(0, Number(item.totalPorsiInsentif || item.totalPenerima || 0) - Number(item.totalPenerima || 0)),
+    );
+    const totalSamples = Number(record.totalSampel ?? details.reduce((sum, item) => sum + samplesFor(item), 0));
+    const detailMarkup = details.length
+      ? `<details class="mt-1"><summary class="cursor-pointer text-[10px] font-semibold text-sky-700">Lihat rincian PM</summary><div class="mt-2 space-y-1">${details.map((item) => `<div class="flex flex-wrap justify-between gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-2 py-1.5"><span>${escapeHtml(item.nama)} | ${escapeHtml(item.jenis)} | ${Number(item.totalPenerima || 0).toLocaleString("id-ID")} penerima | ${samplesFor(item).toLocaleString("id-ID")} sampel</span><span>Pagu ${formatRupiah(item.pagu)} | Insentif ${formatRupiah(item.insentifMitra)}</span></div>`).join("")}</div></details>`
+      : "";
+    const deleteButton = canEditPM()
+      ? `<button type="button" onclick="deleteDailyPMSnapshot('${escapeHtml(date)}')" title="Hapus rekap ini" aria-label="Hapus rekap ${escapeHtml(dateLabel)}" class="rounded-lg bg-rose-50 px-2.5 py-2 text-rose-700 hover:bg-rose-100"><i class="fa-solid fa-trash-can"></i></button>`
+      : "?";
+    return `<tr class="border-t border-slate-100 align-top"><td class="px-5 py-3 font-semibold text-slate-700">${escapeHtml(dateLabel)}${detailMarkup}</td><td class="px-5 py-3 text-right">${Number(record.pmCount || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold">${Number(record.totalPenerima || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold text-violet-700">${totalSamples.toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right">${Number(record.porsiBesar || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right">${Number(record.porsiKecil || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold text-amber-700">${formatRupiah(record.totalPagu || 0)}</td><td class="px-5 py-3 text-right font-semibold text-emerald-700">${formatRupiah(record.totalInsentifMitra || 0)}</td><td class="px-5 py-3 text-right">${deleteButton}</td></tr>`;
+  }).join("");
 }
 
+window.deleteDailyPMSnapshot = async function (date) {
+  if (!canEditPM()) return showToast("Role Anda tidak dapat menghapus rekap PM", "error");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return showToast("Tanggal rekap tidak valid", "error");
+  const record = (window.appState.pmDailyHistory || []).find((item) => String(item.date || item.id) === String(date));
+  if (!record) return showToast("Rekap PM tidak ditemukan", "error");
+  const dateLabel = new Date(`${date}T00:00:00`).toLocaleDateString("id-ID", { dateStyle: "long" });
+  window.appState.pendingDelete = {
+    type: "pm_rekap",
+    id: String(record.id || date),
+    date,
+    name: `Rekap PM tanggal ${dateLabel}`,
+  };
+  const text = document.getElementById("pmRekapDeleteText");
+  if (text) text.textContent = `Rekap PM tanggal ${dateLabel} akan dihapus permanen beserta datanya.`;
+  const modal = document.getElementById("pmRekapDeleteModal");
+  modal?.classList.remove("hidden");
+  modal?.classList.add("flex");
+};
+
+window.closePMRekapDeleteModal = function () {
+  const modal = document.getElementById("pmRekapDeleteModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  if (window.appState.pendingDelete?.type === "pm_rekap")
+    window.appState.pendingDelete = null;
+};
+
+window.closePMRekapDeleteSuccessModal = function () {
+  const modal = document.getElementById("pmRekapDeleteSuccessModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+};
+
+window.executePMRekapDelete = async function () {
+  const pending = window.appState.pendingDelete;
+  if (!pending || pending.type !== "pm_rekap") return;
+  const button = document.getElementById("pmRekapDeleteButton");
+  setButtonLoading(button, true, "Menghapus...");
+  try {
+    await deleteDoc(doc(db, "pm_daily_history", String(pending.id)));
+    window.appState.pmDailyHistory = (window.appState.pmDailyHistory || []).filter(
+      (item) => String(item.id || item.date) !== String(pending.id),
+    );
+    renderPMHistory();
+    window.appState.pendingDelete = null;
+    const confirmModal = document.getElementById("pmRekapDeleteModal");
+    confirmModal?.classList.add("hidden");
+    confirmModal?.classList.remove("flex");
+    const successText = document.getElementById("pmRekapDeleteSuccessText");
+    if (successText) successText.textContent = `${pending.name} berhasil dihapus dari riwayat.`;
+    const successModal = document.getElementById("pmRekapDeleteSuccessModal");
+    successModal?.classList.remove("hidden");
+    successModal?.classList.add("flex");
+  } catch (deleteError) {
+    showToast(deleteError.message || "Rekap PM harian gagal dihapus", "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+};
 window.saveDailyPMSnapshot = async function () {
+  if (!canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
   const date =
     document.getElementById("pmHistoryDate")?.value || getLocalDateString();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
@@ -7078,6 +10929,7 @@ window.saveDailyPMSnapshot = async function () {
 window.updatePMDeactivationNoteVisibility = updatePMDeactivationNoteVisibility;
 
 window.togglePMStatus = async function (id) {
+  if (!canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
   const pm = window.appState.pms.find((item) => String(item.id) === String(id));
   if (!pm) return;
   const isActive = (pm.status || "Aktif") === "Aktif";
@@ -7133,6 +10985,7 @@ window.togglePMStatus = async function (id) {
 };
 
 window.openModalPM = function () {
+  if (!canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
   const form = document.getElementById("formPM");
   if (!form) return;
   form.reset();
@@ -7150,6 +11003,7 @@ function updatePMDeactivationNoteVisibility() {
 }
 
 window.editPM = function (id) {
+  if (!canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
   const pm = window.appState.pms.find((item) => String(item.id) === String(id));
   if (!pm) return;
   document.getElementById("inputPMId").value = pm.id;
@@ -7163,6 +11017,9 @@ window.editPM = function (id) {
   updatePMDeactivationNoteVisibility();
   document.getElementById("inputNamaPM").value = pm.nama || "";
   document.getElementById("inputLokasiPM").value = pm.lokasi || "";
+  document.getElementById("inputDriverPM").value = pm.driver || "";
+  document.getElementById("inputDriverPhonePM").value = pm.driverPhone || "";
+  document.getElementById("inputPlatPM").value = pm.platNomor || "";
   document.getElementById("inputLatitudePM").value = pm.latitude ?? "";
   document.getElementById("inputLongitudePM").value = pm.longitude ?? "";
   document.getElementById("modalPMTitle").innerText = "Edit Penerima Manfaat";
@@ -7267,6 +11124,7 @@ window.useCurrentLocationPM = function () {
 };
 
 window.savePM = async function (event) {
+  if (!canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
   event.preventDefault();
   const id = document.getElementById("inputPMId").value || "pm_" + Date.now();
   const jenis = document.getElementById("inputJenisPM").value;
@@ -7326,6 +11184,9 @@ window.savePM = async function (event) {
       0,
     ),
     lokasi: document.getElementById("inputLokasiPM").value.trim(),
+    driver: document.getElementById("inputDriverPM").value.trim(),
+    driverPhone: document.getElementById("inputDriverPhonePM").value.trim(),
+    platNomor: document.getElementById("inputPlatPM").value.trim().toUpperCase(),
     latitude: Number(document.getElementById("inputLatitudePM").value),
     longitude: Number(document.getElementById("inputLongitudePM").value),
     status: pmStatus,
@@ -7360,6 +11221,10 @@ window.savePM = async function (event) {
     );
     closeModalPM();
   } catch (err) {
+    if (!canEditPM()) {
+      showToast(err.message || "Data PM gagal disimpan", "error");
+      return;
+    }
     upsertPMInState(data);
     renderPMCards();
     updateDashboardMetrics();
@@ -7376,6 +11241,7 @@ function upsertPMInState(pm) {
     uniquePMs.set(String(item.id), item),
   );
   window.appState.pms = [...uniquePMs.values()];
+  updateActivePmBastCount();
 }
 
 function renderDokumenTable() {
@@ -7516,20 +11382,27 @@ function escapeHtml(value) {
 function renderMasterBarangTable() {
   const tbody = document.getElementById("masterBarangTableBody");
   if (!tbody) return;
+  const canManage = canEditOperationalData();
   const pagination = document.getElementById("masterBarangPagination");
   if (!window.appState.masterBarangLoaded) {
-    tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-10 text-center text-sky-700"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat master barang...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="px-5 py-10 text-center text-sky-700"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat master barang...</td></tr>`;
     if (pagination) pagination.innerHTML = "";
     return;
   }
   if (window.appState.masterBarangError) {
-    tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center text-amber-800">${escapeHtml(window.appState.masterBarangError)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-amber-800">${escapeHtml(window.appState.masterBarangError)}</td></tr>`;
     if (pagination) pagination.innerHTML = "";
     return;
   }
   const query = (document.getElementById("masterBarangSearch")?.value || "")
     .trim()
     .toLocaleLowerCase("id-ID");
+  const supplierNameFor = (item) =>
+    (window.appState.suppliers || []).find(
+      (supplier) => String(supplier.id) === String(item.supplierId || ""),
+    )?.nama ||
+    item.supplierName ||
+    "";
   const category =
     document.getElementById("masterBarangFilterCategory")?.value || "ALL";
   const filterKey = `${category}|${query}`;
@@ -7540,7 +11413,7 @@ function renderMasterBarangTable() {
   const items = (window.appState.masterBarang || [])
     .filter((item) => category === "ALL" || item.kategori === category)
     .filter((item) =>
-      `${item.nama || ""} ${item.satuan || ""}`
+      `${item.nama || ""} ${item.satuan || ""} ${supplierNameFor(item)}`
         .toLocaleLowerCase("id-ID")
         .includes(query),
     )
@@ -7548,7 +11421,7 @@ function renderMasterBarangTable() {
       String(a.nama || "").localeCompare(String(b.nama || ""), "id"),
     );
   if (!items.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="px-5 py-8 text-center text-slate-400">${query ? "Master barang tidak ditemukan." : "Belum ada master barang. Tambahkan barang untuk digunakan pada form barang."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">${query ? "Master barang tidak ditemukan." : "Belum ada master barang. Tambahkan barang untuk digunakan pada form barang."}</td></tr>`;
     if (pagination) pagination.innerHTML = "";
     return;
   }
@@ -7568,7 +11441,8 @@ function renderMasterBarangTable() {
       const updatedAt = item.updatedAt
         ? new Date(item.updatedAt).toLocaleDateString("id-ID")
         : "-";
-      return `<tr class="hover:bg-slate-50"><td class="px-5 py-4 font-bold text-slate-800">${escapeHtml(item.nama || "-")}</td><td class="px-5 py-4"><span class="rounded-full ${item.kategori === "operasional" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"} px-2.5 py-1 text-[10px] font-bold">${categoryLabel}</span></td><td class="px-5 py-4">${escapeHtml(item.satuan || "-")}</td><td class="px-5 py-4">${escapeHtml(updatedAt)}</td><td class="px-5 py-4 text-right"><button type="button" onclick="editMasterBarang(decodeURIComponent('${id}'))" class="rounded-lg p-2 text-sky-700 hover:bg-sky-50" title="Edit master"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteMasterBarang(decodeURIComponent('${id}'))" class="rounded-lg p-2 text-rose-600 hover:bg-rose-50" title="Hapus master"><i class="fa-solid fa-trash-can"></i></button></td></tr>`;
+      const actions = canManage ? `<button type="button" onclick="editMasterBarang(decodeURIComponent('${id}'))" class="rounded-lg p-2 text-sky-700 hover:bg-sky-50" title="Edit master"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteMasterBarang(decodeURIComponent('${id}'))" class="rounded-lg p-2 text-rose-600 hover:bg-rose-50" title="Hapus master"><i class="fa-solid fa-trash-can"></i></button>` : "";
+      return `<tr class="hover:bg-slate-50"><td class="px-5 py-4 font-bold text-slate-800">${escapeHtml(item.nama || "-")}</td><td class="px-5 py-4"><span class="rounded-full ${item.kategori === "operasional" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"} px-2.5 py-1 text-[10px] font-bold">${categoryLabel}</span></td><td class="px-5 py-4">${escapeHtml(item.satuan || "-")}</td><td class="px-5 py-4 font-semibold">${item.harga === null || item.harga === undefined || item.harga === "" ? "-" : formatRupiah(item.harga)}</td><td class="px-5 py-4">${escapeHtml(supplierNameFor(item) || "-")}</td><td class="px-5 py-4">${escapeHtml(updatedAt)}</td><td class="px-5 py-4 text-right">${actions}</td></tr>`;
     })
     .join("");
   if (pagination) {
@@ -7579,6 +11453,52 @@ function renderMasterBarangTable() {
 }
 
 window.renderMasterBarangTable = renderMasterBarangTable;
+
+window.refreshMasterBarangSupplierOptions = function (
+  selectedId,
+  selectedName,
+) {
+  const select = document.getElementById("masterBarangSupplier");
+  if (!select) return;
+  let currentId =
+    selectedId === undefined
+      ? select.dataset.pendingSupplierId || select.value
+      : String(selectedId || "");
+  const currentName =
+    selectedName === undefined
+      ? select.dataset.pendingSupplierName || ""
+      : String(selectedName || "");
+  select.dataset.pendingSupplierId = currentId;
+  select.dataset.pendingSupplierName = currentName;
+  const suppliers = window.appState.suppliers || [];
+  const placeholder = !window.appState.suppliersLoaded
+    ? "Memuat supplier..."
+    : suppliers.length
+      ? "Pilih supplier default"
+      : "Belum ada data supplier";
+  select.innerHTML = `<option value="">${escapeHtml(placeholder)}</option>${suppliers
+    .map(
+      (supplier) =>
+        `<option value="${escapeHtml(String(supplier.id))}">${escapeHtml(supplier.nama || "Supplier")}</option>`,
+    )
+    .join("")}`;
+  if (
+    !suppliers.some((supplier) => String(supplier.id) === currentId) &&
+    currentName
+  ) {
+    const normalizedName = currentName.trim().toLocaleLowerCase("id-ID");
+    currentId =
+      suppliers.find(
+        (supplier) =>
+          String(supplier.nama || "")
+            .trim()
+            .toLocaleLowerCase("id-ID") === normalizedName,
+      )?.id || currentId;
+    select.dataset.pendingSupplierId = String(currentId);
+  }
+  if (suppliers.some((supplier) => String(supplier.id) === currentId))
+    select.value = currentId;
+};
 
 window.changeMasterBarangPage = function (direction) {
   window.appState.masterBarangPage = Math.max(
@@ -7595,6 +11515,7 @@ window.changeMasterBarangPageSize = function (value) {
 };
 
 window.openMasterBarangModal = function (id = "") {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah Master Barang", "error");
   const form = document.getElementById("masterBarangForm");
   if (!form) return;
   form.reset();
@@ -7606,6 +11527,12 @@ window.openMasterBarangModal = function (id = "") {
     item?.kategori || "bahan_baku";
   document.getElementById("masterBarangName").value = item?.nama || "";
   document.getElementById("masterBarangUnit").value = item?.satuan || "";
+  document.getElementById("masterBarangPrice").value =
+    item?.harga === null || item?.harga === undefined ? "" : String(item.harga);
+  window.refreshMasterBarangSupplierOptions(
+    item?.supplierId || "",
+    item?.supplierName || "",
+  );
   document.getElementById("masterBarangModalTitle").textContent = id
     ? "Edit Master Barang"
     : "Tambah Master Barang";
@@ -7623,12 +11550,49 @@ window.closeMasterBarangModal = function () {
 };
 
 window.saveMasterBarang = async function (event) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah Master Barang", "error");
   event.preventDefault();
   const id =
     document.getElementById("masterBarangId").value || `master_${Date.now()}`;
   const category = document.getElementById("masterBarangCategory").value;
   const name = document.getElementById("masterBarangName").value.trim();
   const unit = document.getElementById("masterBarangUnit").value.trim();
+  const existing = window.appState.masterBarang.find(
+    (item) => String(item.id) === id,
+  );
+  const rawPrice = document.getElementById("masterBarangPrice").value.trim();
+  let harga = null;
+  if (rawPrice !== "") harga = Number(rawPrice);
+  else if (
+    existing?.harga !== undefined &&
+    existing.harga !== null &&
+    existing.harga !== ""
+  )
+    harga = Number(existing.harga);
+  if (
+    (category === "bahan_baku" &&
+      (!Number.isFinite(harga) || harga < 0)) ||
+    (harga !== null && (!Number.isFinite(harga) || harga < 0))
+  )
+    return showToast(
+      "Harga satuan bahan baku wajib diisi dengan angka nol atau lebih.",
+      "error",
+    );
+  const supplierSelect = document.getElementById("masterBarangSupplier");
+  const supplierId =
+    supplierSelect.dataset.pendingSupplierId || supplierSelect.value;
+  const supplier = (window.appState.suppliers || []).find(
+    (entry) => String(entry.id) === String(supplierId),
+  );
+  if (!window.appState.suppliersLoaded)
+    return showToast("Data supplier masih dimuat. Coba simpan kembali sebentar lagi.", "error");
+  if (!supplierId)
+    return showToast("Supplier default wajib dipilih agar otomatis terisi pada SPP.", "error");
+  if (supplierId && !supplier)
+    return showToast(
+      "Supplier yang dipilih sudah tidak tersedia. Muat ulang pilihan supplier.",
+      "error",
+    );
   const duplicate = window.appState.masterBarang.some(
     (item) =>
       String(item.id) !== id &&
@@ -7639,13 +11603,13 @@ window.saveMasterBarang = async function (event) {
   );
   if (duplicate)
     return showToast("Nama barang sudah ada pada kategori tersebut", "error");
-  const existing = window.appState.masterBarang.find(
-    (item) => String(item.id) === id,
-  );
   const data = {
     kategori: category,
     nama: name,
     satuan: unit,
+    harga,
+    supplierId: supplier?.id || "",
+    supplierName: supplier?.nama || "",
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -7663,16 +11627,7 @@ window.saveMasterBarang = async function (event) {
 };
 
 window.deleteMasterBarang = async function (id) {
-  const item = window.appState.masterBarang.find(
-    (entry) => String(entry.id) === String(id),
-  );
-  if (!item || !window.confirm(`Hapus master barang "${item.nama}"?`)) return;
-  try {
-    await deleteDoc(doc(db, "master_items", String(id)));
-    showToast("Master barang berhasil dihapus", "success");
-  } catch (error) {
-    showToast(error.message || "Master barang gagal dihapus", "error");
-  }
+  window.promptMasterBarangDelete(id);
 };
 
 window.refreshMasterBarangOptions = function (fallbackItem = null) {
@@ -7779,6 +11734,14 @@ function formatRupiah(value) {
   return amount ? `Rp ${amount.toLocaleString("id-ID")}` : "Rp 0";
 }
 
+function formatRupiahSigned(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return formatRupiah(value);
+  return amount < 0
+    ? `-Rp ${Math.abs(amount).toLocaleString("id-ID")}`
+    : formatRupiah(amount);
+}
+
 window.formatHargaBarang = function (input) {
   input.value = formatRupiah(input.value);
 };
@@ -7852,10 +11815,10 @@ window.openDetailBarang = function (id) {
     item.statusSuperAdmin || "Pending";
   document
     .getElementById("approveAdminBtn")
-    .classList.toggle("hidden", item.statusAdmin === "ACC");
+    .classList.toggle("hidden", item.statusAdmin === "ACC" || !canEditOperationalData());
   document
     .getElementById("approveSuperAdminBtn")
-    .classList.toggle("hidden", item.statusSuperAdmin === "ACC");
+    .classList.toggle("hidden", item.statusSuperAdmin === "ACC" || !canApproveFinalBarang());
 
   document.getElementById("modalDetailBarang").classList.remove("hidden");
 };
@@ -7865,6 +11828,7 @@ window.closeDetailBarang = function () {
 };
 
 window.editBarang = function (id) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data barang", "error");
   const item = getCurrentBarangItems().find((b) => String(b.id) === String(id));
   if (!item) return;
 
@@ -7887,6 +11851,7 @@ window.editBarang = function (id) {
 };
 
 window.saveBarang = async function (e) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data barang", "error");
   e.preventDefault();
   const id = document.getElementById("barangId").value || "b_" + Date.now();
   const currentItems = getCurrentBarangItems();
@@ -7967,16 +11932,23 @@ window.saveBarang = async function (e) {
 };
 
 window.approveBarang = async function (id, statusField) {
+  const allowed = statusField === "statusSuperAdmin" ? canApproveFinalBarang() : canEditOperationalData();
+  if (!allowed) return showToast("Role Anda tidak dapat mengubah status persetujuan barang", "error");
   const currentItems = getCurrentBarangItems();
   const item = currentItems.find((barang) => String(barang.id) === String(id));
   if (!item) return;
 
   const updatedItem = { ...item, [statusField]: "ACC" };
   try {
-    await setDoc(
-      doc(db, getCurrentBarangCollection(), String(id)),
-      updatedItem,
-    );
+  if (statusField === "statusSuperAdmin" && !canEditOperationalData()) {
+      const itemRef = doc(db, getCurrentBarangCollection(), String(id));
+      await setDoc(itemRef, { statusSuperAdmin: "ACC" }, { merge: true });
+    } else {
+      await setDoc(
+        doc(db, getCurrentBarangCollection(), String(id)),
+        updatedItem,
+      );
+    }
   } catch (err) {
     const index = currentItems.findIndex(
       (barang) => String(barang.id) === String(id),
@@ -7986,11 +11958,15 @@ window.approveBarang = async function (id, statusField) {
     updateDashboardMetrics();
   }
 
+  window.appState.selectedBarangId = item.id;
+  renderBarangTable();
+  updateDashboardMetrics();
   openDetailBarang(id);
   showToast("Data berhasil di-approve", "success");
 };
 
 window.openModalSupplier = function () {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data supplier", "error");
   document.getElementById("formSupplier").reset();
   document.getElementById("supplierId").value = "";
   document.getElementById("modalSupplierTitle").innerText =
@@ -8003,6 +11979,7 @@ window.closeModalSupplier = function () {
 };
 
 window.editSupplier = function (id) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data supplier", "error");
   const sup = window.appState.suppliers.find(
     (s) => String(s.id) === String(id),
   );
@@ -8024,6 +12001,7 @@ window.editSupplier = function (id) {
 
 window.saveSupplier = async function (e) {
   e.preventDefault();
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data supplier", "error");
   const id = document.getElementById("supplierId").value || "s_" + Date.now();
 
   const data = {
@@ -8053,6 +12031,8 @@ window.saveSupplier = async function (e) {
 };
 
 window.promptDelete = function (type, id, name) {
+  if (type === "pm" && !canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
+  if (["barang", "operasional", "supplier"].includes(type) && !canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data ini", "error");
   window.appState.pendingDelete = { type, id, name };
   document.getElementById("deleteConfirmText").innerText =
     `Apakah Anda yakin ingin menghapus ${type} "${name}"?`;
@@ -8061,6 +12041,7 @@ window.promptDelete = function (type, id, name) {
 };
 
 window.promptStockDelete = function (id) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah stok barang", "error");
   const item = window.appState.inventoryItems.find(
     (entry) => String(entry.id) === String(id),
   );
@@ -8084,6 +12065,14 @@ window.closeConfirmDelete = function () {
 window.executePendingDelete = async function () {
   const pending = window.appState.pendingDelete;
   if (!pending) return;
+
+  if (pending.type === "pm" && !canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
+  if (["barang", "operasional", "supplier", "inventory_item"].includes(pending.type) && !canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah data ini", "error");
+
+  if (pending.type === "master_barang") {
+    await window.executeMasterBarangDelete();
+    return;
+  }
 
   const confirmButton = document.getElementById("deleteConfirmBtn");
   setButtonLoading(confirmButton, true, "Menghapus...");
@@ -8173,7 +12162,99 @@ window.executePendingDelete = async function () {
   updateDashboardMetrics();
 };
 
+window.promptMasterBarangDelete = function (id) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengubah Master Barang", "error");
+  const item = (window.appState.masterBarang || []).find(
+    (entry) => String(entry.id) === String(id),
+  );
+  if (!item) return;
+  window.appState.pendingDelete = {
+    type: "master_barang",
+    id: item.id,
+    name: item.nama || item.name || "Barang",
+  };
+  const message = document.getElementById("masterBarangDeleteText");
+  if (message)
+    message.textContent = `Master “${item.nama || item.name || "Barang"}” akan dihapus dari daftar pilihan barang.`;
+  const modal = document.getElementById("masterBarangDeleteModal");
+  modal?.classList.remove("hidden");
+  modal?.classList.add("flex");
+};
+
+window.closeMasterBarangDeleteModal = function () {
+  const modal = document.getElementById("masterBarangDeleteModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  if (window.appState.pendingDelete?.type === "master_barang")
+    window.appState.pendingDelete = null;
+};
+
+window.closeMasterBarangDeleteSuccessModal = function () {
+  const modal = document.getElementById("masterBarangDeleteSuccessModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+};
+
+window.executeMasterBarangDelete = async function () {
+  const pending = window.appState.pendingDelete;
+  if (!pending || pending.type !== "master_barang") return;
+  const button = document.getElementById("masterBarangDeleteButton");
+  setButtonLoading(button, true, "Menghapus...");
+  try {
+    await deleteDoc(doc(db, "master_items", String(pending.id)));
+    window.appState.masterBarang = (window.appState.masterBarang || []).filter(
+      (item) => String(item.id) !== String(pending.id),
+    );
+    window.appState.pendingDelete = null;
+    renderMasterBarangTable();
+    window.refreshMasterBarangOptions?.();
+    const title = document.getElementById("masterBarangDeleteSuccessTitle");
+    const message = document.getElementById("masterBarangDeleteSuccessText");
+    if (title) title.textContent = "Master barang dihapus";
+    if (message)
+      message.textContent = `“${pending.name}” berhasil dihapus dari Master Barang.`;
+    const confirmModal = document.getElementById("masterBarangDeleteModal");
+    confirmModal?.classList.add("hidden");
+    confirmModal?.classList.remove("flex");
+    const successModal = document.getElementById(
+      "masterBarangDeleteSuccessModal",
+    );
+    successModal?.classList.remove("hidden");
+    successModal?.classList.add("flex");
+  } catch (error) {
+    showToast(error.message || "Master barang gagal dihapus", "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
+};
+
 window.addEventListener("load", () => {
+  const adminPwaMode = new URLSearchParams(window.location.search).get("mode") === "admin";
+  if (adminPwaMode && (document.getElementById("limbahTableBody") || document.getElementById("masterBarangTableBody"))) {
+    document.body.classList.add("admin-pwa-shell", "admin-pwa-mini-page");
+    document.body.classList.add(document.getElementById("limbahTableBody") ? "admin-pwa-mini-limbah" : "admin-pwa-mini-master");
+    document.getElementById("sidebar")?.classList.add("hidden");
+    document.getElementById("sidebarOverlay")?.classList.add("hidden");
+    const appLayout = document.querySelector("body > .flex-1");
+    appLayout?.classList.remove("lg:ml-64");
+    const pageHeader = appLayout?.querySelector("header");
+    pageHeader?.classList.add("admin-pwa-header");
+    const pageMain = appLayout?.querySelector("main");
+    pageMain?.classList.add("admin-pwa-mini-main");
+    const embeddedAdminPage = new URLSearchParams(window.location.search).get("embed") === "1";
+    if (embeddedAdminPage) {
+      pageHeader?.classList.add("admin-pwa-embedded-header");
+      if (pageHeader) pageHeader.style.display = "none";
+      appLayout?.classList.add("admin-pwa-embedded-layout");
+    } else {
+      const bottomNav = document.createElement("nav");
+      bottomNav.className = "admin-pwa-bottom-nav admin-pwa-mini-nav fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-2 pt-2 shadow-[0_-8px_24px_rgba(15,23,42,.08)] backdrop-blur";
+      bottomNav.setAttribute("aria-label", "Navigasi Admin");
+      bottomNav.innerHTML = `<div class="mx-auto grid max-w-3xl grid-cols-4 gap-1"><a class="admin-pwa-nav flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold text-slate-500" href="./admin-penerimaan.html?tab=dashboard"><i class="fa-solid fa-house text-base"></i><span>Dashboard</span></a><a class="admin-pwa-nav flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold text-slate-500" href="./admin-penerimaan.html?tab=arrival"><i class="fa-solid fa-truck-ramp-box text-base"></i><span>Barang Datang</span></a><a class="admin-pwa-nav flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-[10px] font-semibold text-slate-500" href="./admin-penerimaan.html?tab=stock"><i class="fa-solid fa-boxes-stacked text-base"></i><span>Stok Barang</span></a><a class="admin-pwa-nav flex flex-col items-center justify-center gap-1 rounded-xl bg-sky-50 px-2 py-2 text-[10px] font-semibold text-sky-700" href="${document.getElementById("limbahTableBody") ? "./limbah.html?mode=admin" : "./master-barang.html?mode=admin"}" aria-current="page"><i class="fa-solid ${document.getElementById("limbahTableBody") ? "fa-recycle" : "fa-list-check"} text-base"></i><span>${document.getElementById("limbahTableBody") ? "Limbah" : "Master"}</span></a></div>`;
+      document.body.append(bottomNav);
+    }
+  }
+
   if (isOperationalPage()) {
     document.title = "Kelola Operasional | MBG System";
     document.getElementById("pageTitle").textContent =
@@ -8314,6 +12395,10 @@ window.addEventListener("load", () => {
   renderFirebaseInfo();
   renderDriveQuota();
   window.showAdminPwaTab?.("dashboard");
+  const requestedAdminTab = new URLSearchParams(window.location.search).get("tab");
+  if (["dashboard", "arrival", "stock", "profile"].includes(requestedAdminTab)) {
+    window.showAdminPwaTab?.(requestedAdminTab);
+  }
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker
