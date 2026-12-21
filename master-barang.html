@@ -187,7 +187,7 @@
                 id="masterBarangSearch"
                 type="search"
                 oninput="renderMasterBarangTable()"
-                placeholder="Nama barang, satuan, atau supplier..."
+                placeholder="Nama barang, merek, satuan, atau supplier..."
                 class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm outline-none focus:border-sky-300 focus:bg-white focus:ring-2 focus:ring-sky-500/20"
             /></label>
             <div class="grid grid-cols-2 gap-2 sm:flex">
@@ -227,6 +227,7 @@
                 <tr>
                   <th class="px-5 py-4">Nama Barang</th>
                   <th class="px-5 py-4">Kategori</th>
+                  <th class="px-5 py-4">Merek</th>
                   <th class="px-5 py-4">Satuan</th>
                   <th class="px-5 py-4">Harga Satuan</th>
                   <th class="px-5 py-4">Supplier Default</th>
@@ -239,7 +240,7 @@
                 class="divide-y divide-slate-100"
               >
                 <tr>
-                  <td colspan="7" class="px-5 py-10 text-center text-sky-700">
+                  <td colspan="8" class="px-5 py-10 text-center text-sky-700">
                     <i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat
                     master barang...
                   </td>
@@ -305,6 +306,13 @@
               placeholder="Contoh: Beras, masker, tali rafia"
               class="w-full rounded-xl border border-slate-200 px-3.5 py-3" /></label
           ><label class="block"
+            ><span class="mb-1.5 block font-semibold">Merek (opsional)</span
+            ><input
+              id="masterBarangBrand"
+              maxlength="100"
+              placeholder="Contoh: Beras Setra Ramos"
+              class="w-full rounded-xl border border-slate-200 px-3.5 py-3" /></label
+          ><label class="block"
             ><span class="mb-1.5 block font-semibold">Satuan</span
             ><input
               id="masterBarangUnit"
@@ -317,9 +325,9 @@
             ><span class="mb-1.5 block font-semibold">Harga satuan</span
             ><input
               id="masterBarangPrice"
-              type="number"
-              min="0"
-              step="any"
+              type="text"
+              inputmode="numeric"
+              oninput="formatMasterBarangPrice(this)"
               placeholder="Contoh: 15000"
               class="w-full rounded-xl border border-slate-200 px-3.5 py-3"
           /></label>
@@ -388,6 +396,15 @@
       id="toastContainer"
       class="pointer-events-none fixed bottom-5 right-5 z-[60] flex flex-col gap-2"
     ></div>
-    <script type="module" src="./app.js?v=121"></script>
+    <script type="module" src="./app.js?v=221"></script>
   </body>
 </html>
+
+
+
+
+
+
+
+
+

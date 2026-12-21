@@ -132,6 +132,32 @@ function showError(message, offerLogin = false) {
   errorBox.classList.remove("hidden"); loading.classList.add("hidden"); panel.classList.add("hidden");
 }
 
+function showAdminDialog({ title, message, success = false }) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "admin-action-overlay";
+    overlay.innerHTML = '<section class="admin-action-card" role="dialog" aria-modal="true"><span class="admin-action-icon"></span><h2></h2><p></p><button type="button"></button></section>';
+    const icon = overlay.querySelector(".admin-action-icon");
+    icon.textContent = success ? "✓" : "!";
+    icon.classList.toggle("is-success", success);
+    overlay.querySelector("h2").textContent = title;
+    overlay.querySelector("p").textContent = message;
+    const button = overlay.querySelector("button");
+    button.textContent = success ? "Tutup" : "Batal";
+    button.addEventListener("click", () => { overlay.remove(); resolve(false); }, { once: true });
+    if (!success) {
+      const confirmButton = document.createElement("button");
+      confirmButton.type = "button";
+      confirmButton.className = "is-danger";
+      confirmButton.textContent = "Ya, hapus akun";
+      confirmButton.addEventListener("click", () => { overlay.remove(); resolve(true); }, { once: true });
+      overlay.querySelector("section").append(confirmButton);
+    }
+    document.body.append(overlay);
+    (success ? button : overlay.querySelector(".is-danger")).focus();
+  });
+}
+
 function isHttpUrl(value) {
   try {
     const parsed = new URL(value);
@@ -684,7 +710,7 @@ function renderUsers(snapshot) {
     const deleteButton = document.createElement("button"); deleteButton.type = "button"; deleteButton.className = "button customer-delete-button"; deleteButton.textContent = "Hapus";
     deleteButton.addEventListener("click", async () => {
       const customerName = account.displayName || account.email || account.id;
-      if (!window.confirm(`Hapus akun ${customerName}? Data akun, domain, dan kartu website publik terkait akan dihapus.`)) return;
+      if (!(await showAdminDialog({ title: "Hapus akun pelanggan?", message: `Hapus akun ${customerName}? Data akun, domain, dan kartu website publik terkait akan dihapus.` }))) return;
       deleteButton.disabled = true; deleteButton.innerHTML = '<span class="loading-indicator loading-indicator-small" aria-hidden="true"></span> Menghapus';
       try {
         const deletion = writeBatch(db);
@@ -694,6 +720,7 @@ function renderUsers(snapshot) {
           deletion.delete(doc(db, "public_websites", account.domainName));
         }
         await deletion.commit();
+        await showAdminDialog({ title: "Akun berhasil dihapus", message: `Akun ${customerName} dan data terkait berhasil dihapus.`, success: true });
       } catch (error) {
         deleteButton.disabled = false; deleteButton.textContent = "Hapus";
         showError(`Akun gagal dihapus: ${error.message}`);

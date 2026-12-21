@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
@@ -227,6 +227,12 @@
                   <p id="driveStorageTotal" class="text-xs text-slate-500 mt-1">
                     Kapasitas Drive dimuat otomatis saat login Google
                   </p>
+                  <a id="driveFolderLink" href="https://drive.google.com/drive/folders/1GdpX8IAHraDrh75ZFa9hNAu_nJckc0C4" target="_blank" rel="noopener" class="mt-2 inline-flex max-w-full items-center gap-2 rounded-lg bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-100">
+                    <i class="fa-solid fa-folder-open shrink-0"></i>
+                    <span>Folder Dokumen:</span>
+                    <strong id="driveFolderLabel" class="truncate">Buka folder Drive</strong>
+                    <i class="fa-solid fa-arrow-up-right-from-square shrink-0 text-[9px]"></i>
+                  </a>
                 </div>
                 <span
                   id="driveStorageStatus"
@@ -305,6 +311,7 @@
                 >0 file</span
               >
             </div>
+            <div id="driveFolderNavigation" class="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 sm:ml-4"></div>
             <div class="flex items-center justify-between sm:justify-end gap-2">
               <label class="text-[11px] text-slate-500 flex items-center gap-1"
                 >Per halaman<select
@@ -640,6 +647,15 @@
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
 
-    <script type="module" src="./app.js?v=99"></script>
+    <script type="module" src="./app.js?v=221"></script>
   </body>
 </html>
+
+
+
+
+
+
+
+
+

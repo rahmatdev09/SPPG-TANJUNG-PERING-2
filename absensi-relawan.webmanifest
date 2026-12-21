@@ -1,0 +1,26 @@
+{
+  "id": "./absensi-relawan.html",
+  "name": "Absensi Relawan SPPG",
+  "short_name": "Absensi Relawan",
+  "description": "Aplikasi absensi, riwayat kehadiran, dan penggantian relawan SPPG.",
+  "start_url": "./absensi-relawan.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#7c3aed",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./assets/pwa-absensi-192.svg?v=2",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/pwa-absensi-512.svg?v=2",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

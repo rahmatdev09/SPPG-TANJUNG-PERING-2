@@ -1,27 +1,46 @@
-const CACHE_NAME = "mbg-pwa-v123-simple-waste-cards";
+const CACHE_NAME = "mbg-pwa-v226-pic-period-incentive-cards";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./admin-penerimaan.html",
-  "./admin-pwa.webmanifest",
+  "./pic-sekolah.html",
+  "./pic-sekolah.webmanifest",
+  "./admin-pwa.webmanifest?v=3",
+  "./absensi-relawan.webmanifest?v=2",
   "./barang.html",
   "./barang.html?jenis=operasional",
   "./master-barang.html",
+  "./absensi.html",
+  "./absensi-relawan.html",
   "./menu.html",
   "./limbah.html",
   "./user.html",
   "./supplier.html",
   "./pm.html",
   "./dokumen.html",
+  "./setting.html",
   "./surat.html",
+  "./tentang.html",
   "./referensi-menu.html",
   "./styles.css",
   "./app.js",
-  "./app.js?v=121",
-  "./assets/js/referensi-menu.js?v=2",
+  "./app.js?v=217",
+  "./assets/js/referensi-menu.js?v=4",
   "./manifest.webmanifest",
   "./assets/icon-192.svg",
   "./assets/icon-512.svg",
+  "./assets/pwa-admin-192.svg",
+  "./assets/pwa-admin-512.svg",
+  "./assets/pwa-absensi-192.svg",
+  "./assets/pwa-absensi-512.svg",
+  "./assets/pwa-admin-192.svg?v=3",
+  "./assets/pwa-admin-512.svg?v=3",
+  "./assets/pwa-absensi-192.svg?v=2",
+  "./assets/pwa-absensi-512.svg?v=2",
+  "./assets/pwa-pic-sekolah-192.svg",
+  "./assets/pwa-pic-sekolah-512.svg",
+  "./assets/poster/template.png",
+  "./assets/alur-operasional-mbg.svg",
   "./assets/surat/BERITA ACARA MBG.docx",
   "./assets/surat/BERITA ACARA MBG.pdf",
   "./assets/surat/bast-emblem.png",
@@ -83,3 +102,12 @@ self.addEventListener("fetch", (event) => {
       ),
   );
 });
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,15 @@
+{
+  "id": "./pic-sekolah.html",
+  "name": "PIC Sekolah SPPG",
+  "short_name": "PIC Sekolah",
+  "description": "Informasi penerima manfaat, pengantaran, menu, dan AKG sekolah.",
+  "start_url": "./pic-sekolah.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#087b68",
+  "icons": [
+    { "src": "./assets/pwa-pic-sekolah-192.svg", "sizes": "192x192", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "./assets/pwa-pic-sekolah-512.svg", "sizes": "512x512", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

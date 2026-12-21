@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="id" class="h-full bg-slate-50">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0284c7" />
+    <link rel="manifest" href="./absensi-relawan.webmanifest?v=2" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Absensi Relawan" />
+    <title>Login Absensi Relawan</title>
+    <link rel="apple-touch-icon" href="./assets/pwa-absensi-192.svg?v=2" />
+    <link rel="icon" href="./assets/pwa-absensi-192.svg?v=2" type="image/svg+xml" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+    <style>
+      button:has(.fa-xmark){display:inline-flex;width:2.25rem;height:2.25rem;flex:0 0 2.25rem;align-items:center;justify-content:center;padding:0;border-radius:9999px;transition:background-color 160ms ease,color 160ms ease,transform 160ms ease}
+      button:has(.fa-xmark):hover{background:#e2e8f0;color:#334155;transform:rotate(90deg)}
+      button:has(.fa-xmark):focus-visible{outline:3px solid #bae6fd;outline-offset:2px}
+    </style>
+  </head>
+  <body class="min-h-full bg-slate-50 text-slate-800">
+    <main class="mx-auto flex min-h-screen w-full max-w-3xl items-start justify-center p-0 sm:items-center sm:p-8">
+      <section class="min-h-screen w-full overflow-hidden bg-white sm:min-h-0 sm:rounded-3xl sm:border sm:border-slate-200 sm:shadow-xl">
+        <div id="loginPanel" class="p-6 sm:p-8">
+          <div class="mb-7 flex items-center gap-3"><div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-100 text-lg text-sky-700"><i class="fa-solid fa-clipboard-user"></i></div><div><p class="text-sm font-bold text-slate-800">Absensi Relawan</p><p class="mt-0.5 text-[11px] text-slate-500">SPPG Tanjung Pering 2</p></div></div>
+          <h2 class="text-lg font-bold">Masuk</h2><p class="mt-1 text-sm text-slate-500">Relawan dan driver masuk dengan akun Google yang didaftarkan admin.</p>
+          <form id="loginForm" class="mt-5 space-y-3">
+            <p id="loginError" class="hidden rounded-xl bg-rose-50 p-3 text-xs text-rose-700"></p>
+            <button id="loginButton" class="w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-right-to-bracket mr-2"></i>Masuk Absensi</button>
+          </form>
+        </div>
+        <div id="attendancePanel" class="hidden pb-24">
+          <div id="volunteerPageContent" class="p-6 sm:p-8"></div>
+          <nav class="fixed inset-x-0 bottom-0 z-30 mx-auto grid w-full max-w-3xl grid-cols-4 border-t border-slate-200 bg-white/95 px-2 py-2 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] backdrop-blur" aria-label="Navigasi relawan">
+            <button type="button" data-volunteer-page="dashboard" class="volunteer-nav-button flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-bold text-slate-500"><i class="fa-solid fa-house text-base"></i>Dashboard</button>
+            <button type="button" data-volunteer-page="riwayat" class="volunteer-nav-button flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-bold text-slate-500"><i class="fa-solid fa-clock-rotate-left text-base"></i>Riwayat</button>
+            <button type="button" data-volunteer-page="penggantian" class="volunteer-nav-button flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-bold text-slate-500"><span class="relative"><i class="fa-solid fa-people-arrows-left-right text-base"></i><span id="incomingReplacementBadge" class="absolute -right-3 -top-2 hidden min-w-4 rounded-full bg-rose-600 px-1 text-center text-[9px] leading-4 text-white"></span></span>Penggantian</button>
+            <button type="button" data-volunteer-page="profil" class="volunteer-nav-button flex flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-bold text-slate-500"><i class="fa-solid fa-user text-base"></i>Profil</button>
+          </nav>
+        </div>
+        <p class="border-t border-slate-100 px-6 py-4 text-center text-[10px] text-slate-400">Jika ada kendala akun, hubungi admin SPPG.</p>
+      </section>
+    </main>
+    <div id="faceCaptureModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+      <section class="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <header class="border-b border-slate-100 p-4"><div class="flex items-start justify-between gap-3"><div><h2 id="faceCaptureHeading" class="font-bold text-slate-800">Foto wajah untuk absensi</h2></div><button id="closeFaceCaptureBtn" type="button" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100" aria-label="Tutup kamera"><i class="fa-solid fa-xmark"></i></button></div><p id="faceCaptureLocationHint" class="mt-2 rounded-lg bg-sky-50 p-2.5 text-[11px] leading-5 text-sky-800"></p></header>
+        <div class="p-4"><div class="overflow-hidden rounded-xl bg-slate-900"><video id="faceCameraVideo" class="aspect-[3/4] max-h-[55vh] w-full object-cover" autoplay playsinline muted></video><img id="faceCapturePreview" alt="Pratinjau foto wajah" class="hidden aspect-[3/4] max-h-[55vh] w-full bg-slate-100 object-contain"></div><p id="faceCaptureError" class="mt-3 hidden rounded-lg bg-rose-50 p-3 text-xs text-rose-700"></p><div class="mt-4 flex gap-2"><button id="captureFaceBtn" type="button" class="flex-1 rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white"><i class="fa-solid fa-camera mr-2"></i>Ambil foto</button><button id="retakeFaceBtn" type="button" class="hidden flex-1 rounded-xl bg-slate-100 px-4 py-3 text-sm font-bold text-slate-700">Ambil ulang</button><button id="submitFaceCheckinBtn" type="button" class="hidden flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white"><i class="fa-solid fa-check mr-1"></i>Kirim absensi</button></div></div>
+      </section>
+    </div>
+      <script type="module">
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+      import { getFirestore, doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc, serverTimestamp, onSnapshot, limit } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+      import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+      const firebaseConfig = {
+        apiKey: "AIzaSyBmVv0d5rsBOF5tUau3LuRF-LasmgYNbXE",
+        authDomain: "sppg-tanjung-pering-2.firebaseapp.com",
+        projectId: "sppg-tanjung-pering-2",
+        storageBucket: "sppg-tanjung-pering-2.firebasestorage.app",
+        messagingSenderId: "871982906822",
+        appId: "1:871982906822:web:0cefb8dc71c1e09d5706c7",
+        measurementId: "G-9RLD44C7HZ",
+      };
+      const app = initializeApp(firebaseConfig, "mbg-relawan-portal");
+      const db = getFirestore(app);
+      const auth = getAuth(app);
+      const loadGoogleIdentity = () => new Promise((resolve, reject) => {
+        if (window.google?.accounts?.oauth2) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://accounts.google.com/gsi/client";
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Layanan Google Drive gagal dimuat."));
+        document.head.appendChild(script);
+      });
+      const googleProvider = new GoogleAuthProvider();
+      const driveFolderId = "19nDmbJcySgFedWNmaVo7NP-YrHMGfraq";
+      const driveClientId = "871982906822-7r840tdtsmfbqd4k307se4psfafcv2hu.apps.googleusercontent.com";
+      let driveTokenClient = null;
+      let driveAccessToken = "";
+      let profile = null;
+      let driverDestinations = [];
+      let driverDestinationsError = "";
+      async function loadDriverDestinations(email, driverName = "") {
+        driverDestinationsError = "";
+        try {
+          const requests = [
+            getDocs(query(collection(db, "pms"), where("driverEmail", "==", email))),
+            getDocs(query(collection(db, "pms"), where("driverId", "==", email))),
+          ];
+          if (driverName) requests.push(getDocs(query(collection(db, "pms"), where("driver", "==", driverName))));
+          const snapshots = await Promise.all(requests);
+          driverDestinations = [...new Map(snapshots.flatMap((snapshot) => snapshot.docs).map((item) => [item.id, { id: item.id, ...item.data() }])).values()]
+            .filter((pm) => (pm.status || "Aktif") === "Aktif")
+            .sort((a, b) => String(a.nama || "").localeCompare(String(b.nama || ""), "id"));
+        } catch (error) {
+          console.error("Tujuan driver gagal dimuat:", error);
+          driverDestinations = [];
+          driverDestinationsError = "Tujuan pengantaran gagal dimuat. Pastikan Firestore Rules terbaru sudah diterapkan.";
+        }
+      }
+      let userRecords = [];
+      let cameraStream = null;
+      let pendingLocation = null;
+      let pendingAttendanceType = "pergi";
+      let pendingAttendanceAssignment = null;
+      let capturedFaceDataUrl = "";
+      let todayRecords = { pergi: null, pulang: null };
+      let replacementRequests = [];
+      let volunteerMenus = [];
+      let volunteerPurchaseOrders = [];
+      let volunteerMenuError = "";
+      let volunteerMenuLoaded = false;
+      let volunteerAttendancePeriod = null;
+      let stopVolunteerAttendancePeriodListener = null;
+      let selectedVolunteerMenuDate = "";
+      let cachedReplacementCandidates = [];
+      let stopReplacementListeners = [];
+      let activeVolunteerPage = "dashboard";
+      let replacementTab = "cari";
+      const $ = (id) => document.getElementById(id);
+      const dateLocal = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      const workingDate = (date = new Date()) => {
+        const start = String(profile?.workStart || "").match(/^(\d{2}):(\d{2})$/);
+        if (!start) return dateLocal(date);
+        const minutes = date.getHours() * 60 + date.getMinutes();
+        const startMinutes = Number(start[1]) * 60 + Number(start[2]);
+        const endMatch = String(profile?.workEnd || "").match(/^(\d{2}):(\d{2})$/);
+        const endMinutes = endMatch ? Number(endMatch[1]) * 60 + Number(endMatch[2]) : -1;
+        const overnight = endMatch && endMinutes <= startMinutes;
+        if (overnight && minutes <= endMinutes) {
+          const previous = new Date(date);
+          previous.setDate(previous.getDate() - 1);
+          return dateLocal(previous);
+        }
+        return dateLocal(date);
+      };
+      const currentReplacementAssignment = (date = new Date()) => {
+        const email = String(auth.currentUser?.email || "").toLowerCase();
+        const actualDate = dateLocal(date);
+        const minute = date.getHours() * 60 + date.getMinutes();
+        return replacementRequests.find((request) => {
+          if (request.status !== "diterima" || request.targetEmail !== email) return false;
+          const start = String(request.requesterWorkStart || "").match(/^(\d{2}):(\d{2})$/);
+          const end = String(request.requesterWorkEnd || "").match(/^(\d{2}):(\d{2})$/);
+          const startMinute = start ? Number(start[1]) * 60 + Number(start[2]) : null;
+          const endMinute = end ? Number(end[1]) * 60 + Number(end[2]) : null;
+          const overnight = startMinute !== null && endMinute !== null && endMinute <= startMinute;
+          return request.date === actualDate || (overnight && minute <= endMinute && request.date === dateLocal(new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1)));
+        }) || null;
+      };
+      const workDateForRecord = (record) => record.workDate || record.date || "";
+      const dateLabel = (value) => {
+        if (!value) return "-";
+        const date = new Date(`${value}T12:00:00`);
+        return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric" }).format(date);
+      };
+      const timeLabel = (record) => {
+        if (record.time) return record.time;
+        const raw = record.createdAt?.toDate ? record.createdAt.toDate() : new Date(record.createdAt || "");
+        return Number.isNaN(raw.getTime()) ? "-" : new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(raw);
+      };
+      const escapeHtml = (value) => String(value || "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+      function volunteerDialog(message, { title = "Pemberitahuan", success = false, prompt = false } = {}) {
+        return new Promise((resolve) => {
+          const overlay = document.createElement("div");
+          overlay.className = "fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm";
+          const card = document.createElement("section");
+          card.className = "w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-2xl";
+          card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true");
+          const icon = document.createElement("div"); icon.className = `mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl ${success ? "bg-emerald-100 text-emerald-700" : "bg-sky-100 text-sky-700"}`; icon.innerHTML = `<i class="fa-solid ${success ? "fa-circle-check" : prompt ? "fa-comment-dots" : "fa-circle-info"} text-2xl"></i>`;
+          const heading = document.createElement("h2"); heading.className = "text-lg font-bold text-slate-900"; heading.textContent = title;
+          const body = document.createElement("p"); body.className = "mt-2 text-sm leading-6 text-slate-600"; body.textContent = message;
+          const input = document.createElement("textarea"); input.className = "mt-4 hidden w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"; input.rows = 3; input.maxLength = 300; input.placeholder = "Tuliskan alasan"; input.classList.toggle("hidden", !prompt);
+          const actions = document.createElement("div"); actions.className = "mt-6 flex justify-center gap-3";
+          const button = document.createElement("button"); button.type = "button"; button.className = "rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-800"; button.textContent = prompt ? "Kirim alasan" : "Mengerti";
+          button.addEventListener("click", () => { const value = prompt ? input.value.trim() : true; if (prompt && !value) { input.classList.add("border-rose-500", "ring-2", "ring-rose-100"); input.focus(); return; } overlay.remove(); resolve(value); });
+          actions.appendChild(button); card.append(icon, heading, body, input, actions); overlay.appendChild(card); document.body.appendChild(overlay); if (prompt) input.focus(); else button.focus();
+        });
+      }
+      function setError(message) {
+        const error = $("loginError");
+        if (!error) return;
+        error.textContent = message;
+        error.classList.remove("hidden");
+      }
+      function initializeDriveAuthorization() {
+        if (!window.google?.accounts?.oauth2) throw new Error("Layanan login Google Drive belum termuat. Muat ulang halaman.");
+        if (!driveTokenClient) {
+          driveTokenClient = window.google.accounts.oauth2.initTokenClient({
+            client_id: driveClientId,
+            scope: "https://www.googleapis.com/auth/drive",
+            callback: () => {},
+          });
+        }
+      }
+      function authorizeDrive() {
+        return new Promise((resolve, reject) => {
+          loadGoogleIdentity().then(() => {
+            initializeDriveAuthorization();
+            const cached = sessionStorage.getItem("mbgVolunteerDriveToken");
+            if (!driveAccessToken && cached) {
+              try {
+                const parsed = JSON.parse(cached);
+                if (parsed.token && Number(parsed.expiresAt) > Date.now() + 60000) driveAccessToken = parsed.token;
+              } catch { sessionStorage.removeItem("mbgVolunteerDriveToken"); }
+            }
+            if (driveAccessToken) return resolve(driveAccessToken);
+            driveTokenClient.callback = (response) => {
+              if (response?.error || !response?.access_token) return reject(new Error(response?.error_description || "Izin Google Drive tidak diberikan."));
+              driveAccessToken = response.access_token;
+              sessionStorage.setItem("mbgVolunteerDriveToken", JSON.stringify({ token: driveAccessToken, expiresAt: Date.now() + (Number(response.expires_in) || 3600) * 1000 }));
+              resolve(driveAccessToken);
+            };
+            driveTokenClient.requestAccessToken({ prompt: "" });
+          }).catch(reject);
+        });
+      }
+      function photoRecordId(user, date, attendanceType) {
+        return `${String(user.email || "").trim().toLowerCase()}_${date}_${attendanceType}`;
+      }
+      async function uploadAttendancePhotoToDrive(dataUrl, user, attendanceType, date) {
+        const accessToken = await authorizeDrive();
+        const folderResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFolderId)}?fields=id,name,mimeType,capabilities(canAddChildren)`, { headers: { Authorization: `Bearer ${accessToken}` } });
+        const folder = await folderResponse.json().catch(() => ({}));
+        if (!folderResponse.ok || folder.mimeType !== "application/vnd.google-apps.folder" || folder.capabilities?.canAddChildren === false) {
+          throw new Error(folder.error?.message || "Akun Google ini belum memiliki izin menambah file ke folder Drive ABSENSI.");
+        }
+        const response = await fetch(dataUrl);
+        const blob = await response.blob();
+        const metadata = {
+          name: `Absensi_${String(user.email || "relawan").replace(/[^a-z0-9@._-]/gi, "_")}_${date}_${attendanceType}.jpg`,
+          mimeType: blob.type || "image/jpeg",
+          parents: [driveFolderId],
+          description: `Foto absensi relawan ${user.email} (${attendanceType}) tanggal ${date}`,
+        };
+        const boundary = `mbg_absensi_${Date.now()}`;
+        const prefix = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${metadata.mimeType}\r\n\r\n`;
+        const suffix = `\r\n--${boundary}--`;
+        const body = new Blob([prefix, blob, suffix]);
+        const upload = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+          body,
+        });
+        const result = await upload.json().catch(() => ({}));
+        if (!upload.ok) throw new Error(result.error?.message || "Upload foto ke Google Drive gagal.");
+        return { driveFileId: result.id, driveUrl: result.webViewLink || `https://drive.google.com/file/d/${result.id}/view`, driveFolderId, driveUploadedAt: new Date().toISOString() };
+      }
+      function distanceBetweenMeters(lat1, lon1, lat2, lon2) {
+        const radians = (value) => (value * Math.PI) / 180;
+        const dLat = radians(lat2 - lat1);
+        const dLon = radians(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+      function stopFaceCamera() {
+        cameraStream?.getTracks().forEach((track) => track.stop());
+        cameraStream = null;
+        $("faceCameraVideo").srcObject = null;
+      }
+      function closeFaceCapture() {
+        stopFaceCamera();
+        pendingLocation = null;
+        capturedFaceDataUrl = "";
+        $("faceCaptureModal").classList.add("hidden");
+        $("faceCaptureModal").classList.remove("flex");
+        const button = pendingAttendanceType === "pulang" ? $("checkOutButton") : $("checkInButton");
+        if (!todayRecords[pendingAttendanceType]) button.disabled = false;
+      }
+      async function openFaceCapture(location, attendanceType) {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Kamera membutuhkan HTTPS atau localhost dan izin kamera.");
+        pendingLocation = location;
+        pendingAttendanceType = attendanceType;
+        capturedFaceDataUrl = "";
+        $("faceCaptureHeading").textContent = attendanceType === "pulang" ? "Foto wajah untuk absen pulang" : "Foto wajah untuk absen pergi";
+        $("submitFaceCheckinBtn").innerHTML = attendanceType === "pulang" ? '<i class="fa-solid fa-check mr-1"></i>Kirim absen pulang' : '<i class="fa-solid fa-check mr-1"></i>Kirim absen pergi';
+        $("faceCaptureLocationHint").innerHTML = `<strong>Lokasi terverifikasi</strong><br>Koordinat: ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}<br>Jarak dari dapur: ${Math.round(location.distanceMeters)} m (batas ${Math.round(location.radiusMeters)} m)<br>Waktu pemeriksaan: ${new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "medium" }).format(new Date())}`;
+        $("faceCaptureError").classList.add("hidden");
+        $("faceCameraVideo").classList.remove("hidden");
+        $("faceCapturePreview").classList.add("hidden");
+        $("captureFaceBtn").classList.remove("hidden");
+        $("retakeFaceBtn").classList.add("hidden");
+        $("submitFaceCheckinBtn").classList.add("hidden");
+        $("faceCaptureModal").classList.remove("hidden");
+        $("faceCaptureModal").classList.add("flex");
+        cameraStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "user" }, width: { ideal: 640 }, height: { ideal: 800 } } });
+        $("faceCameraVideo").srcObject = cameraStream;
+        await $("faceCameraVideo").play();
+      }
+      function captureFace() {
+        const video = $("faceCameraVideo");
+        if (!video.videoWidth || !video.videoHeight) throw new Error("Kamera belum siap. Coba lagi sebentar.");
+        const width = 320;
+        const height = 426;
+        const sourceRatio = video.videoWidth / video.videoHeight;
+        const targetRatio = width / height;
+        let sx = 0, sy = 0, sw = video.videoWidth, sh = video.videoHeight;
+        if (sourceRatio > targetRatio) { sw = video.videoHeight * targetRatio; sx = (video.videoWidth - sw) / 2; }
+        else { sh = video.videoWidth / targetRatio; sy = (video.videoHeight - sh) / 2; }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d", { alpha: false }).drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+        capturedFaceDataUrl = canvas.toDataURL("image/jpeg", 0.62);
+        if (capturedFaceDataUrl.length > 390000) capturedFaceDataUrl = canvas.toDataURL("image/jpeg", 0.48);
+        if (capturedFaceDataUrl.length > 390000) throw new Error("Foto terlalu besar. Ambil ulang dengan pencahayaan yang lebih baik.");
+        if (pendingLocation) {
+          const checkedAt = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "medium" }).format(new Date());
+          $("faceCaptureLocationHint").innerHTML = `<strong>Foto siap dikonfirmasi</strong><br>Koordinat: ${pendingLocation.latitude.toFixed(6)}, ${pendingLocation.longitude.toFixed(6)}<br>Jarak dari dapur: ${Math.round(pendingLocation.distanceMeters)} m (batas ${Math.round(pendingLocation.radiusMeters)} m)<br>Waktu foto: ${checkedAt}`;
+        }
+        $("faceCapturePreview").src = capturedFaceDataUrl;
+        $("faceCameraVideo").classList.add("hidden");
+        $("faceCapturePreview").classList.remove("hidden");
+        $("captureFaceBtn").classList.add("hidden");
+        $("retakeFaceBtn").classList.remove("hidden");
+        $("submitFaceCheckinBtn").classList.remove("hidden");
+      }
+      function attendanceWindow(endValue) {
+        const configuredStart = String(volunteerAttendancePeriod?.periodStart || "");
+        const configuredEnd = String(volunteerAttendancePeriod?.periodEnd || "");
+        if (configuredStart && configuredEnd && configuredEnd >= configuredStart) return { start: configuredStart, end: configuredEnd };
+        const end = new Date(`${endValue}T12:00:00`);
+        const start = new Date(end);
+        start.setDate(start.getDate() - 13);
+        return { start: dateLocal(start), end: endValue };
+      }
+      function setVolunteerPage(page) {
+        activeVolunteerPage = page;
+        renderVolunteerPage();
+      }
+      window.setVolunteerPage = setVolunteerPage;
+      function attachVolunteerAttendancePeriodListener() {
+        stopVolunteerAttendancePeriodListener?.();
+        stopVolunteerAttendancePeriodListener = onSnapshot(doc(db, "attendance_config", "organization"), (snapshot) => {
+          volunteerAttendancePeriod = snapshot.exists() ? snapshot.data() : null;
+          if (["dashboard", "riwayat"].includes(activeVolunteerPage)) renderVolunteerPage();
+        }, (error) => console.warn("Periode rekap absensi gagal dimuat:", error));
+      }
+      function attachReplacementListener(user) {
+        stopReplacementListeners.forEach((stop) => stop());
+        const email = String(user.email || "").toLowerCase();
+        const requestSets = { outgoing: [], incoming: [] };
+        const updateCombined = () => {
+          replacementRequests = [...new Map([...requestSets.outgoing, ...requestSets.incoming].map((request) => [request.id, request])).values()];
+          if (["dashboard", "penggantian", "profil"].includes(activeVolunteerPage)) renderVolunteerPage();
+        };
+        [["outgoing", "requesterEmail"], ["incoming", "targetEmail"]].forEach(([key, field]) => {
+          stopReplacementListeners.push(onSnapshot(query(collection(db, "attendance_replacements"), where(field, "==", email)), (snapshot) => {
+            requestSets[key] = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+            updateCombined();
+          }, (error) => {
+            console.error("Permintaan penggantian gagal dimuat:", error);
+            if (activeVolunteerPage === "penggantian") renderVolunteerPage("Permintaan penggantian gagal dimuat. Periksa Firestore Rules.");
+          }));
+        });
+      }
+      async function loadVolunteerMenuData() {
+        try {
+          const [menuSnapshot, orderSnapshot] = await Promise.all([
+            getDocs(query(collection(db, "menus"), limit(200))),
+            getDocs(query(collection(db, "purchase_orders"), limit(300))),
+          ]);
+          volunteerMenus = menuSnapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+          volunteerPurchaseOrders = orderSnapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+          volunteerMenuError = "";
+        } catch (error) {
+          console.error("Menu relawan gagal dimuat:", error);
+          volunteerMenuError = "Menu dan bahan baku belum dapat dimuat.";
+        } finally {
+          volunteerMenuLoaded = true;
+        }
+        if (activeVolunteerPage === "dashboard") renderVolunteerPage();
+      }
+      function renderVolunteerPage(errorMessage = "") {
+        const root = $("volunteerPageContent");
+        if (!root || !profile) return;
+        const bottomNav = document.querySelector('nav[aria-label="Navigasi relawan"]');
+        bottomNav?.classList.toggle("grid-cols-2", Boolean(profile.isDriver));
+        bottomNav?.classList.toggle("grid-cols-4", !profile.isDriver);
+        document.querySelectorAll(".volunteer-nav-button").forEach((button) => {
+          const driverPageAllowed = !profile.isDriver || ["dashboard", "profil"].includes(button.dataset.volunteerPage);
+          button.classList.toggle("hidden", !driverPageAllowed);
+          const selected = button.dataset.volunteerPage === activeVolunteerPage;
+          button.classList.toggle("text-sky-700", selected);
+          button.classList.toggle("bg-sky-50", selected);
+          button.classList.toggle("text-slate-500", !selected);
+        });
+        const pendingIncomingCount = replacementRequests.filter((request) => request.targetEmail === String(auth.currentUser?.email || "").toLowerCase() && request.status === "menunggu").length;
+        const replacementBadge = $("incomingReplacementBadge");
+        if (replacementBadge) {
+          replacementBadge.textContent = pendingIncomingCount > 99 ? "99+" : String(pendingIncomingCount);
+          replacementBadge.classList.toggle("hidden", pendingIncomingCount === 0);
+        }
+        const today = workingDate();
+        const { start, end } = attendanceWindow(today);
+        const recent = userRecords.filter((record) => String(workDateForRecord(record)) >= start && String(workDateForRecord(record)) <= end);
+        const byDay = new Map();
+        recent.forEach((record) => {
+          const date = workDateForRecord(record);
+          if (!byDay.has(date)) byDay.set(date, []);
+          byDay.get(date).push(record);
+        });
+        const presentDays = [...byDay.values()].filter((records) => records.some((record) => ["hadir", "terlambat"].includes(String(record.status || "").toLowerCase()))).length;
+        const missedDays = [...byDay.values()].filter((records) => records.some((record) => ["alpa", "tidak hadir", "tidak masuk"].includes(String(record.status || "").trim().toLowerCase()))).length;
+        const scoreValues = [...byDay.values()].map((records) => {
+          const statuses = records.map((record) => String(record.status || "").trim().toLowerCase());
+          if (statuses.some((status) => ["alpa", "tidak hadir", "tidak masuk"].includes(status))) return 0;
+          if (statuses.some((status) => status === "terlambat")) return 80;
+          if (statuses.some((status) => status === "hadir")) return 100;
+          if (statuses.some((status) => ["izin", "sakit"].includes(status))) return 70;
+          return null;
+        }).filter((score) => score !== null);
+        const attendanceScore = scoreValues.length ? Math.round(scoreValues.reduce((sum, score) => sum + score, 0) / scoreValues.length) : null;
+        const safe = escapeHtml;
+        const formatMoney = (amount) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(amount) || 0);
+        const userEmail = String(auth.currentUser?.email || "").toLowerCase();
+        const salaryAdjustmentTotal = replacementRequests.filter((request) => request.status === "diterima").reduce((sum, request) => sum + Number(request.requesterEmail === userEmail ? request.requesterSalaryChange || 0 : request.targetEmail === userEmail ? request.targetSalaryChange || 0 : 0), 0);
+        const replacementEarningsByDate = new Map(replacementRequests
+          .filter((request) => request.status === "diterima" && request.targetEmail === userEmail && String(request.date || "") >= start && String(request.date || "") <= end)
+          .map((request) => [String(request.date), Number(request.dailySalary || 0)]));
+        const periodIncome = [...byDay.entries()].reduce((sum, [date, records]) => {
+          const attended = records.some((record) => ["hadir", "terlambat"].includes(String(record.status || "").toLowerCase()));
+          if (!attended) return sum;
+          return sum + (replacementEarningsByDate.has(date) ? replacementEarningsByDate.get(date) : Number(profile.dailySalary || 0));
+        }, 0);
+        const pageHeader = (title, subtitle) => `<div class="mb-5 flex items-start justify-between gap-3"><div><p class="text-xs font-semibold text-sky-700">Absensi Relawan</p><h2 class="mt-1 text-xl font-bold">${title}</h2><p class="mt-1 text-xs text-slate-500">${subtitle}</p></div>${activeVolunteerPage === "profil" ? '<button id="logoutButton" type="button" class="shrink-0 rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600"><i class="fa-solid fa-arrow-right-from-bracket mr-1"></i>Keluar</button>' : ""}</div>`;
+        const periodCard = (periodStart, periodEnd) => `<section class="mb-4 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50 to-white p-4 shadow-sm"><div class="flex items-center gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700"><i class="fa-solid fa-calendar-days"></i></span><div><p class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Periode aktif</p><p class="mt-1 text-sm font-extrabold text-slate-900">${safe(dateLabel(periodStart))} – ${safe(dateLabel(periodEnd))}</p><p class="mt-1 text-[10px] text-slate-500">Periode rekap absensi Anda</p></div></div></section>`;
+        const workHours = [profile.workStart, profile.workEnd].filter(Boolean).join(" - ");
+        const menuToday = dateLocal();
+        const tomorrowDate = (() => { const next = new Date(`${menuToday}T12:00:00`); next.setDate(next.getDate() + 1); return dateLocal(next); })();
+        const menuCard = (label, date) => {
+          const menu = volunteerMenus.find((item) => String(item.tanggal || "") === date);
+          return `<button type="button" onclick="openVolunteerMenuDetail('${safe(date)}')" class="w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-sky-200 hover:bg-sky-50/40"><span class="flex items-center justify-between gap-3"><span><span class="block text-[10px] font-bold uppercase tracking-wide text-sky-700">${label}</span><span class="mt-1 block text-[10px] text-slate-400">${safe(dateLabel(date))}</span><strong class="mt-2 block text-sm text-slate-800">${safe(menu?.namaMenu || (volunteerMenuError || (volunteerMenuLoaded ? "Belum ada menu" : "Memuat menu...")))}</strong></span><span class="flex items-center gap-2 text-xs font-bold text-sky-700">Detail <i class="fa-solid fa-chevron-right"></i></span></span></button>`;
+        };
+        const volunteerMenuDetail = () => {
+          const menu = volunteerMenus.find((item) => String(item.tanggal || "") === selectedVolunteerMenuDate);
+          const orders = menu ? volunteerPurchaseOrders.filter((order) => String(order.menuId || "") === String(menu.id)) : [];
+          const items = orders.flatMap((order) => Array.isArray(order.items) ? order.items : []);
+          return `${pageHeader("Detail Menu", "Menu dan bahan baku") }<button type="button" onclick="setVolunteerPage('dashboard')" class="mb-4 rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700"><i class="fa-solid fa-arrow-left mr-1"></i>Kembali ke dashboard</button><article class="rounded-2xl border border-sky-100 bg-sky-50/50 p-4"><p class="text-[10px] font-bold uppercase tracking-wide text-sky-700">${safe(dateLabel(selectedVolunteerMenuDate))}</p><h3 class="mt-1 text-lg font-bold text-slate-800">${safe(menu?.namaMenu || (volunteerMenuError || "Belum ada menu"))}</h3></article><section class="mt-4 rounded-2xl border border-slate-200 bg-white p-4"><h3 class="text-sm font-bold text-slate-800">Bahan baku</h3>${items.length ? `<div class="mt-3 divide-y divide-slate-100">${items.map((item) => `<div class="flex items-center justify-between gap-3 py-3"><span class="text-sm text-slate-700">${safe(item.nama || "Bahan")}</span><strong class="text-sm text-slate-800">${safe(item.jumlah ?? "-")} ${safe(item.satuan || "")}</strong></div>`).join("")}</div>` : `<p class="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">${menu ? "Bahan baku PO belum tersedia untuk menu ini." : "Belum ada menu untuk tanggal ini."}</p>`}</section>`;
+        };
+        const driverDestinationsSection = () => {
+          const cards = driverDestinations.map((pm, index) => {
+            const mapUrl = Number.isFinite(Number(pm.latitude)) && Number.isFinite(Number(pm.longitude)) ? `https://www.google.com/maps?q=${pm.latitude},${pm.longitude}` : "";
+            return `<article class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div class="flex items-start gap-3 p-4"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sm font-extrabold text-sky-700">${String(index + 1).padStart(2, "0")}</span><div class="min-w-0 flex-1"><h3 class="text-sm font-bold leading-5 text-slate-900">${safe(pm.nama || "PM tanpa nama")}</h3><p class="mt-1 text-[11px] leading-5 text-slate-500">${safe(pm.jenis || "PM")}${pm.lokasi ? ` · ${safe(pm.lokasi)}` : ""}</p></div></div>${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="mx-4 mb-4 inline-flex items-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 transition hover:bg-sky-100"><i class="fa-solid fa-location-dot"></i>Buka lokasi di peta<i class="fa-solid fa-arrow-up-right-from-square ml-1 text-[10px]"></i></a>` : ""}</article>`;
+          }).join("");
+          return `<section class="mt-5"><div class="mb-3"><h3 class="text-sm font-bold text-slate-800">Tujuan pengantaran</h3><p class="mt-1 text-[10px] text-slate-500">${driverDestinations.length} lokasi yang ditugaskan ke Anda.</p></div><div class="space-y-3">${driverDestinationsError ? `<p class="rounded-xl bg-rose-50 p-4 text-xs text-rose-700">${safe(driverDestinationsError)}</p>` : cards || '<p class="rounded-xl bg-slate-50 p-5 text-center text-xs text-slate-500">Belum ada tujuan PM yang ditautkan ke Anda.</p>'}</div></section>`;
+        };
+        const driverDashboard = () => {
+          const driverPeriod = attendanceWindow(workingDate());
+          const destinations = driverDestinations.map((pm) => {
+            const base = pm.jenis === "SD" ? Number(pm.kelas13 || 0) + Number(pm.kelas46 || 0) + Number(pm.guruTendik || 0) : pm.jenis === "B3" ? Number(pm.balita || 0) + Number(pm.bumil || 0) + Number(pm.busui || 0) : Number(pm.target || 0) + Number(pm.guruTendik || 0);
+            const samples = ["SD", "TK", "SMP", "SMA"].includes(pm.jenis) ? 2 : pm.jenis === "B3" ? 1 : 0;
+            const coordinates = Number.isFinite(Number(pm.latitude)) && Number.isFinite(Number(pm.longitude)) ? `https://www.google.com/maps?q=${pm.latitude},${pm.longitude}` : "";
+            return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="flex items-start justify-between gap-3"><div><h3 class="text-sm font-bold text-slate-800">${safe(pm.nama || "PM tanpa nama")}</h3><p class="mt-1 text-xs text-slate-500">${safe(pm.jenis || "PM")}${pm.lokasi ? ` · ${safe(pm.lokasi)}` : ""}</p></div><span class="rounded-full bg-sky-50 px-2.5 py-1 text-[10px] font-bold text-sky-700">Tujuan ${driverDestinations.indexOf(pm) + 1}</span></div><div class="mt-3 flex items-end justify-between gap-3"><div><p class="text-[10px] font-semibold uppercase text-slate-400">Penerima</p><strong class="mt-1 block text-lg text-slate-800">${base.toLocaleString("id-ID")}</strong></div><div class="text-right"><p class="text-[10px] font-semibold uppercase text-slate-400">Total porsi + sampel</p><strong class="mt-1 block text-lg text-emerald-700">${(base + samples).toLocaleString("id-ID")} porsi</strong></div></div>${coordinates ? `<a href="${coordinates}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-sky-700"><i class="fa-solid fa-location-dot"></i>Buka lokasi di peta</a>` : ""}</article>`;
+          }).join("");
+          return `${pageHeader(`Halo, ${safe(profile.name || "Driver")}`, safe(profile.platNomor || "Driver pengantar"))}${periodCard(driverPeriod.start, driverPeriod.end)}<section class="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 to-white p-4"><div class="flex items-center gap-3"><span class="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-100 text-sky-700"><i class="fa-solid fa-truck-fast"></i></span><div><h2 class="text-sm font-bold text-slate-800">Rute pengantaran Anda</h2><p class="mt-1 text-xs text-slate-500">${safe(profile.platNomor || "Kendaraan belum diatur")} · ${driverDestinations.length} tujuan aktif</p></div></div></section>${driverDestinationsSection()}`;
+        };
+        const dashboard = () => profile.isDriver ? driverDashboard() : `${pageHeader(`Halo, ${safe(profile.name || "Relawan")}`, safe(workHours || "Semoga tugas hari ini lancar"))}${periodCard(start, end)}<section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="mb-2 flex items-center justify-between"><p class="text-sm font-bold text-slate-800">Absensi hari ini</p><span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700"><i class="fa-solid fa-location-dot"></i>Lokasi aktif</span></div><p id="todayDate" class="text-xs font-medium text-slate-500">${safe(dateLabel(today))}</p><p id="todayAssignment" class="mt-2 hidden rounded-lg bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800"></p><p id="todayStatus" class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"></p><div class="mt-3 grid grid-cols-2 gap-2"><button id="checkInButton" data-attendance-type="pergi" type="button" class="w-full rounded-xl bg-sky-700 px-3 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"><i class="fa-solid fa-right-from-bracket mr-2"></i>Absen Pergi</button><button id="checkOutButton" data-attendance-type="pulang" type="button" class="w-full rounded-xl bg-emerald-600 px-3 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"><i class="fa-solid fa-house-user mr-2"></i>Absen Pulang</button></div></section>${profile.isAttendanceDriver ? driverDestinationsSection() : ""}<section class="mt-5"><div class="mb-3"><h3 class="text-sm font-bold text-slate-800">Menu dapur</h3><p class="mt-1 text-[10px] text-slate-500">Ketuk menu untuk melihat bahan bakunya.</p></div><div class="space-y-2">${menuCard("Menu hari ini", menuToday)}${menuCard("Menu besok", tomorrowDate)}</div></section><div class="mt-5 grid grid-cols-2 gap-3"><article class="rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 to-white p-4 shadow-sm"><p class="text-[10px] font-bold uppercase text-emerald-700">Hadir · 14 hari</p><strong class="mt-1 block text-2xl text-emerald-800">${presentDays}</strong></article><article class="rounded-2xl border border-rose-100 bg-gradient-to-br from-rose-50 to-white p-4 shadow-sm"><p class="text-[10px] font-bold uppercase text-rose-700">Tidak masuk · 14 hari</p><strong class="mt-1 block text-2xl text-rose-800">${missedDays}</strong></article><article class="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 to-white p-4 shadow-sm"><p class="text-[10px] font-bold uppercase text-sky-700">Gaji per hari</p><strong class="mt-2 block text-lg leading-tight text-sky-900">${safe(formatMoney(profile.dailySalary || 0))}</strong><p class="mt-1 text-[10px] text-sky-700">${safe(profile.divisionName || "Divisi belum diatur")}</p></article><article class="rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-white p-4 shadow-sm"><p class="text-[10px] font-bold uppercase text-amber-700">Pendapatan periode ini</p><strong class="mt-2 block text-lg leading-tight text-amber-900">${safe(formatMoney(periodIncome))}</strong><p class="mt-1 text-[10px] text-amber-700">${presentDays} hari hadir · 14 hari</p></article></div><article class="mt-3 rounded-2xl border border-violet-100 bg-gradient-to-r from-violet-50 to-white p-4 shadow-sm"><div class="flex items-center justify-between"><div><p class="text-[10px] font-bold uppercase text-violet-700">Nilai kehadiran · 14 hari</p><p class="mt-1 text-[10px] text-violet-600">Hadir 100 · terlambat 80 · izin/sakit 70 · alpa 0</p></div><strong class="text-3xl text-violet-800">${attendanceScore === null ? "-" : attendanceScore}<span class="text-sm">${attendanceScore === null ? "" : "/100"}</span></strong></div></article><button type="button" onclick="goToReplacementRequest()" class="mt-4 flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left"><span><strong class="block text-sm text-amber-900">Tidak bisa masuk? Cari pengganti</strong><span class="mt-1 block text-[11px] text-amber-800">Pilih tanggal dan alasan, lalu ajukan ke relawan lain.</span></span><i class="fa-solid fa-chevron-right text-amber-700"></i></button>`;
+        const history = () => {
+          const daily = [...byDay.entries()].sort(([a], [b]) => String(b).localeCompare(String(a)));
+          return `${pageHeader("Riwayat Kehadiran", "Catatan absen Anda selama 14 hari terakhir")}${errorMessage ? `<p class="mb-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-700">${safe(errorMessage)}</p>` : ""}<div class="mb-3 grid grid-cols-2 gap-3"><div class="rounded-xl bg-emerald-50 p-3"><p class="text-[10px] font-bold uppercase text-emerald-700">Hadir</p><strong class="mt-1 block text-2xl text-emerald-800">${presentDays}</strong></div><div class="rounded-xl bg-slate-50 p-3"><p class="text-[10px] font-bold uppercase text-slate-500">Total hari</p><strong class="mt-1 block text-2xl text-slate-800">${daily.length}</strong></div></div><div class="space-y-2">${daily.length ? daily.map(([date, records]) => {
+            const pergi = records.find((record) => record.punchType === "pergi");
+            const pulang = records.find((record) => record.punchType === "pulang");
+            const status = [...new Set(records.map((record) => record.status).filter(Boolean))].join(" / ") || "-";
+            const proof = (record, label) => record?.driveFileId ? `<a href="${safe(record.driveUrl || `https://drive.google.com/file/d/${record.driveFileId}/view`)}" target="_blank" rel="noopener" class="rounded-lg bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-700">Foto ${label}</a>` : "";
+            return `<article class="rounded-xl border border-slate-100 p-3"><div class="flex items-start justify-between gap-2"><div><p class="text-xs font-bold text-slate-800">${safe(dateLabel(date))}</p><p class="mt-1 text-[10px] text-slate-500">${safe(profile.divisionName || "Belum ditempatkan")} · ${safe([profile.workStart, profile.workEnd].filter(Boolean).join(" - ") || "Jam kerja belum diatur")}</p></div><span class="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold">${safe(status)}</span></div><div class="mt-3 grid grid-cols-2 gap-2"><div class="rounded-lg bg-sky-50 p-2"><p class="text-[9px] font-bold uppercase text-sky-700">Pergi</p><p class="mt-1 text-xs font-semibold">${pergi ? safe(timeLabel(pergi)) : "Belum absen"}</p>${proof(pergi, "pergi")}</div><div class="rounded-lg bg-emerald-50 p-2"><p class="text-[9px] font-bold uppercase text-emerald-700">Pulang</p><p class="mt-1 text-xs font-semibold">${pulang ? safe(timeLabel(pulang)) : "Belum absen"}</p>${proof(pulang, "pulang")}</div></div></article>`;
+          }).join("") : '<div class="rounded-xl bg-slate-50 p-5 text-center text-xs text-slate-500">Belum ada catatan pada 14 hari terakhir.</div>'}</div>`;
+        };
+        const profilePage = () => profile.isDriver ? `${pageHeader("Profil Driver", "Informasi akun dan kendaraan")}<article class="rounded-2xl border border-slate-100 p-4"><p class="text-[10px] font-bold uppercase text-slate-400">Nama</p><p class="mt-1 text-sm font-semibold">${safe(profile.name || "-")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Email</p><p class="mt-1 text-sm font-semibold">${safe(profile.email || auth.currentUser?.email || "-")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Nomor telepon</p><p class="mt-1 text-sm font-semibold">${safe(profile.phone || "Belum diatur")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Plat kendaraan</p><p class="mt-1 text-sm font-semibold">${safe(profile.platNomor || "Belum diatur")}</p></article>` : `${pageHeader("Profil Relawan", "Informasi akun dan penempatan Anda")}<article class="rounded-2xl border border-slate-100 p-4"><p class="text-[10px] font-bold uppercase text-slate-400">Nama</p><p class="mt-1 text-sm font-semibold">${safe(profile.name || "-")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Email</p><p class="mt-1 text-sm font-semibold">${safe(profile.email || auth.currentUser?.email || "-")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Divisi</p><p class="mt-1 text-sm font-semibold">${safe(profile.divisionName || "Belum ditempatkan")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Jam kerja</p><p class="mt-1 text-sm font-semibold">${safe([profile.workStart, profile.workEnd].filter(Boolean).join(" - ") || "Belum diatur")}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Gaji per hari kerja</p><p class="mt-1 text-sm font-semibold text-emerald-700">${safe(formatMoney(profile.dailySalary || 0))}</p><p class="mt-4 text-[10px] font-bold uppercase text-slate-400">Total penyesuaian penggantian</p><p class="mt-1 text-sm font-semibold ${salaryAdjustmentTotal >= 0 ? "text-emerald-700" : "text-rose-700"}">${salaryAdjustmentTotal > 0 ? "+" : ""}${safe(formatMoney(salaryAdjustmentTotal))}</p></article>`;
+        const replacementPage = () => {
+          const outgoing = replacementRequests.filter((request) => request.requesterEmail === String(auth.currentUser?.email || "").toLowerCase());
+          const incoming = replacementRequests.filter((request) => request.targetEmail === String(auth.currentUser?.email || "").toLowerCase());
+          const pendingOutgoingCount = outgoing.filter((request) => request.status === "menunggu").length;
+          const pendingIncomingCount = incoming.filter((request) => request.status === "menunggu").length;
+          const card = (request, isIncoming) => { const salaryChange = Number(isIncoming ? request.targetSalaryChange : request.requesterSalaryChange); const hasSalaryChange = request.status === "diterima" && Number.isFinite(salaryChange); return `<article class="rounded-2xl border border-slate-200 bg-white p-4"><div class="flex items-start justify-between gap-3"><div><p class="text-xs font-bold text-slate-800">${isIncoming ? `Permintaan dari ${safe(request.requesterName)}` : `Anda meminta ${safe(request.targetName)} menggantikan`}</p><p class="mt-1 text-[11px] text-slate-500">${safe(dateLabel(request.date))} · ${safe(request.requesterDivision || "")}</p></div><span class="rounded-full px-2.5 py-1 text-[10px] font-bold ${request.status === "diterima" ? "bg-emerald-50 text-emerald-700" : request.status === "ditolak" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}">${safe(request.status || "menunggu")}</span></div><p class="mt-3 text-xs text-slate-600"><strong>Alasan:</strong> ${safe(request.reason || "-")}</p>${hasSalaryChange ? `<p class="mt-2 rounded-lg ${salaryChange >= 0 ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"} px-3 py-2 text-xs font-semibold">Penyesuaian gaji ${safe(dateLabel(request.date))}: ${salaryChange > 0 ? "+" : ""}${safe(formatMoney(salaryChange))}</p>` : ""}${request.responseReason ? `<p class="mt-2 text-xs text-rose-700"><strong>Alasan penolakan:</strong> ${safe(request.responseReason)}</p>` : ""}${isIncoming && request.status === "menunggu" ? `<div class="mt-4 flex gap-2"><button type="button" onclick="respondToReplacement('${safe(request.id)}','diterima')" class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Terima</button><button type="button" onclick="respondToReplacement('${safe(request.id)}','ditolak')" class="rounded-lg bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">Tolak</button></div>` : ""}</article>`; };
+          return `${pageHeader("Penggantian", "Ajukan atau tanggapi permintaan pengganti")}${errorMessage ? `<p class="mb-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-700">${safe(errorMessage)}</p>` : ""}<div class="mb-4 grid grid-cols-2 rounded-xl bg-slate-100 p-1"><button type="button" onclick="setReplacementTab('cari')" class="flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold ${replacementTab === "cari" ? "bg-white text-sky-700 shadow-sm" : "text-slate-500"}">Saya cari pengganti${pendingOutgoingCount ? `<span class="inline-flex min-w-5 items-center justify-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold text-sky-700">${pendingOutgoingCount > 99 ? "99+" : pendingOutgoingCount}</span>` : ""}</button><button type="button" onclick="setReplacementTab('request')" class="flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold ${replacementTab === "request" ? "bg-white text-sky-700 shadow-sm" : "text-slate-500"}">Permintaan untuk saya${pendingIncomingCount ? `<span class="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-700">${pendingIncomingCount > 99 ? "99+" : pendingIncomingCount}</span>` : ""}</button></div>${replacementTab === "cari" ? `<button type="button" onclick="showReplacementForm()" class="mb-3 w-full rounded-xl bg-sky-700 px-4 py-3 text-xs font-bold text-white"><i class="fa-solid fa-plus mr-2"></i>Buat permintaan pengganti</button><div id="replacementForm" class="mb-3 hidden rounded-2xl border border-sky-100 bg-sky-50 p-4"><form onsubmit="submitReplacementRequest(event)" class="space-y-3"><p class="rounded-lg bg-emerald-50 p-3 text-[11px] leading-5 text-emerald-800">Jika pengganti menerima, gaji hari tersebut sebesar ${safe(formatMoney(profile.dailySalary || 0))} dialihkan kepada pengganti.</p><label class="block text-xs font-semibold">Tanggal tidak masuk<input id="replacementDate" type="date" min="${safe(today)}" required class="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5"></label><label class="block text-xs font-semibold">Alasan<textarea id="replacementReason" required maxlength="400" rows="3" class="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5" placeholder="Tuliskan alasan tidak masuk"></textarea></label><label class="block text-xs font-semibold">Pilih relawan pengganti<select id="replacementTarget" required class="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5"><option value="">Memuat relawan...</option></select></label><div class="flex justify-end gap-2"><button type="button" onclick="hideReplacementForm()" class="rounded-lg bg-white px-3 py-2 text-xs font-bold text-slate-600">Batal</button><button id="replacementSubmitButton" type="submit" class="rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white">Kirim request</button></div></form></div><div class="space-y-2">${outgoing.length ? outgoing.map((request) => card(request, false)).join("") : '<div class="rounded-xl bg-slate-50 p-5 text-center text-xs text-slate-500">Belum ada permintaan pengganti yang Anda buat.</div>'}</div>` : `<div class="space-y-2">${incoming.length ? incoming.map((request) => card(request, true)).join("") : '<div class="rounded-xl bg-slate-50 p-5 text-center text-xs text-slate-500">Belum ada permintaan pengganti untuk Anda.</div>'}</div>`}`;
+        };
+        root.innerHTML = activeVolunteerPage === "dashboard" ? dashboard() : activeVolunteerPage === "riwayat" ? history() : activeVolunteerPage === "penggantian" ? replacementPage() : activeVolunteerPage === "menu-detail" ? volunteerMenuDetail() : profilePage();
+        if (volunteerAttendancePeriod?.periodStart && volunteerAttendancePeriod?.periodEnd) {
+          root.querySelectorAll("p").forEach((paragraph) => {
+            paragraph.textContent = paragraph.textContent.replace(/14 hari/gi, "periode ini");
+          });
+        }
+        $("logoutButton")?.addEventListener("click", () => signOut(auth));
+        $("checkInButton")?.addEventListener("click", beginAttendance);
+        $("checkOutButton")?.addEventListener("click", beginAttendance);
+        if (activeVolunteerPage === "dashboard") updateDashboardPunchStatus();
+      }
+      function updateDashboardPunchStatus() {
+        const replacement = currentReplacementAssignment();
+        const today = workingDate();
+        const regularRecords = userRecords.filter((record) => !record.replacementRequestId && workDateForRecord(record) === today);
+        const pergi = regularRecords.find((record) => record.punchType === "pergi") || null;
+        const pulang = regularRecords.find((record) => record.punchType === "pulang") || null;
+        todayRecords = { pergi, pulang };
+        const status = $("todayStatus");
+        const assignmentHint = $("todayAssignment");
+        const dateNode = $("todayDate");
+        if (dateNode) dateNode.textContent = dateLabel(today);
+        const regularCard = status?.closest("section");
+        let replacementCard = $("replacementAttendanceCard");
+        if (replacement && regularCard) {
+          if (!replacementCard) {
+            replacementCard = document.createElement("section");
+            replacementCard.id = "replacementAttendanceCard";
+            replacementCard.className = "mt-4 rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-white p-4 shadow-sm";
+            regularCard.insertAdjacentElement("afterend", replacementCard);
+          }
+          const replacementRecords = userRecords.filter((record) => record.replacementRequestId === replacement.id && workDateForRecord(record) === replacement.date);
+          const replacementPergi = replacementRecords.find((record) => record.punchType === "pergi") || null;
+          const replacementPulang = replacementRecords.find((record) => record.punchType === "pulang") || null;
+          replacementCard.innerHTML = `<div class="mb-3 flex items-center justify-between gap-2"><div><p class="text-sm font-bold text-violet-900"><i class="fa-solid fa-people-arrows-left-right mr-2"></i>Absen sebagai pengganti</p><p class="mt-1 text-xs font-semibold text-violet-800">${escapeHtml(replacement.requesterDivision || "Divisi pengganti")}</p></div><span class="rounded-full bg-violet-100 px-2.5 py-1 text-[10px] font-bold text-violet-700">Tugas diterima</span></div><p class="text-xs text-slate-500">${escapeHtml(dateLabel(replacement.date))}</p><p class="mt-1 text-xs text-slate-500">${escapeHtml([replacement.requesterWorkStart, replacement.requesterWorkEnd].filter(Boolean).join(" - ") || "Jam kerja sesuai divisi")}</p><p class="mt-2 rounded-lg bg-white/80 px-3 py-2 text-xs text-slate-600">${replacementPergi ? replacementPulang ? `Absen pengganti lengkap. Pergi ${escapeHtml(timeLabel(replacementPergi))}, pulang ${escapeHtml(timeLabel(replacementPulang))}.` : `Absen pergi tercatat pukul ${escapeHtml(timeLabel(replacementPergi))}. Silakan absen pulang setelah bertugas.` : "Belum absen pergi untuk tugas pengganti ini."}</p><div class="mt-3 grid grid-cols-2 gap-2"><button type="button" data-attendance-type="pergi" data-replacement-request-id="${escapeHtml(replacement.id)}" ${replacementPergi ? "disabled" : ""} class="rounded-xl bg-violet-700 px-3 py-3 text-xs font-bold text-white disabled:opacity-50">${replacementPergi ? `✓ Sudah pergi ${escapeHtml(timeLabel(replacementPergi))}` : '<i class="fa-solid fa-right-from-bracket mr-1"></i>Absen Pergi'}</button><button type="button" data-attendance-type="pulang" data-replacement-request-id="${escapeHtml(replacement.id)}" ${replacementPulang || !replacementPergi ? "disabled" : ""} class="rounded-xl bg-violet-500 px-3 py-3 text-xs font-bold text-white disabled:opacity-50">${replacementPulang ? `✓ Sudah pulang ${escapeHtml(timeLabel(replacementPulang))}` : '<i class="fa-solid fa-house-user mr-1"></i>Absen Pulang'}</button></div>`;
+          replacementCard.querySelectorAll("[data-replacement-request-id]").forEach((button) => button.addEventListener("click", beginAttendance));
+        } else if (replacementCard) {
+          replacementCard.remove();
+        }
+        if (assignmentHint) {
+          assignmentHint.textContent = "";
+          assignmentHint.classList.add("hidden");
+        }
+        if (status) status.textContent = pergi ? pulang ? "Absen pergi dan pulang pada hari kerja ini sudah lengkap. Foto keduanya tersimpan di Drive." : "Absen pergi tercatat. Absen pulang saat selesai bertugas." : "Belum absen pergi pada hari kerja ini.";
+        [["checkInButton", pergi, "pergi", "Pergi"], ["checkOutButton", pulang, "pulang", "Pulang"]].forEach(([id, record, type, label]) => {
+          const button = $(id);
+          if (!button) return;
+          button.disabled = Boolean(record) || (type === "pulang" && !pergi);
+          button.innerHTML = record ? `<i class="fa-solid fa-check mr-2"></i>Sudah ${label.toLowerCase()} pukul ${escapeHtml(timeLabel(record))}` : `<i class="fa-solid ${type === "pergi" ? "fa-right-from-bracket" : "fa-house-user"} mr-2"></i>Absen ${label}`;
+        });
+      }
+      window.goToReplacementRequest = () => { activeVolunteerPage = "penggantian"; replacementTab = "cari"; renderVolunteerPage(); window.showReplacementForm(); };
+      window.openVolunteerMenuDetail = (date) => {
+        selectedVolunteerMenuDate = String(date || "");
+        activeVolunteerPage = "menu-detail";
+        renderVolunteerPage();
+      };
+      window.setReplacementTab = (tab) => { replacementTab = tab === "request" ? "request" : "cari"; renderVolunteerPage(); };
+      window.showReplacementForm = async () => {
+        try {
+          const user = auth.currentUser;
+          const snapshot = await getDocs(query(collection(db, "attendance_volunteers"), where("active", "==", true), limit(100)));
+          const candidates = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))
+            .filter((person) => String(person.email || "").toLowerCase() !== String(user.email || "").toLowerCase());
+          cachedReplacementCandidates = candidates;
+          const select = $("replacementTarget");
+          select.innerHTML = candidates.length ? '<option value="">Pilih relawan</option>' + candidates.map((person) => `<option value="${escapeHtml(person.email || "")}">${escapeHtml(person.name || "Relawan")} · ${escapeHtml(person.divisionName || "Tanpa divisi")}</option>`).join("") : '<option value="">Belum ada relawan aktif lain</option>';
+          $("replacementForm").classList.remove("hidden");
+        } catch (error) {
+          await volunteerDialog(error.message || "Daftar relawan gagal dimuat.", { title: "Gagal memuat relawan" });
+        }
+      };
+      window.hideReplacementForm = () => $("replacementForm")?.classList.add("hidden");
+      window.submitReplacementRequest = async (event) => {
+        event.preventDefault();
+        const user = auth.currentUser;
+        if (!user) return;
+        const absenceDate = $("replacementDate").value;
+        const reason = $("replacementReason").value.trim();
+        const targetEmail = $("replacementTarget").value;
+        const targetProfile = cachedReplacementCandidates.find((person) => String(person.email || "").toLowerCase() === targetEmail);
+        if (!targetProfile || !absenceDate || !reason) return;
+        const button = $("replacementSubmitButton");
+        button.disabled = true;
+        button.textContent = "Mengirim...";
+        try {
+          const id = doc(collection(db, "attendance_replacements")).id;
+          await setDoc(doc(db, "attendance_replacements", id), {
+            date: absenceDate,
+            reason,
+            requesterUid: user.uid,
+            requesterEmail: String(user.email || "").toLowerCase(),
+            requesterName: profile.name || "Relawan",
+            requesterDivisionId: profile.divisionId || "",
+            requesterDivision: profile.divisionName || "",
+            requesterWorkStart: profile.workStart || "",
+            requesterWorkEnd: profile.workEnd || "",
+            dailySalary: Number(profile.dailySalary || 0),
+            targetEmail: String(targetProfile.email || "").toLowerCase(),
+            targetName: targetProfile.name || "Relawan",
+            status: "menunggu",
+            responseReason: "",
+            createdAt: serverTimestamp(),
+            respondedAt: null,
+          });
+          activeVolunteerPage = "penggantian";
+          replacementTab = "cari";
+          renderVolunteerPage();
+          await volunteerDialog("Permintaan pengganti berhasil dikirim.", { title: "Permintaan terkirim", success: true });
+        } catch (error) {
+          await volunteerDialog(error.message || "Permintaan pengganti gagal dibuat. Periksa Firestore Rules.", { title: "Permintaan gagal" });
+        } finally {
+          button.disabled = false;
+          button.textContent = "Kirim request";
+        }
+      };
+      window.respondToReplacement = async (requestId, status) => {
+        const request = replacementRequests.find((item) => item.id === requestId);
+        if (!request || request.targetEmail !== String(auth.currentUser?.email || "").toLowerCase() || request.status !== "menunggu") return;
+        let responseReason = "";
+        if (status === "ditolak") {
+          responseReason = await volunteerDialog("Tuliskan alasan agar relawan yang meminta pengganti mengetahui keputusan Anda.", { title: "Alasan menolak permintaan", prompt: true });
+          if (!responseReason) return;
+        }
+        try {
+          const update = { status, responseReason, respondedAt: serverTimestamp() };
+          if (status === "diterima") {
+            const dailySalary = Number(request.dailySalary || 0);
+            update.requesterSalaryChange = -dailySalary;
+            update.targetSalaryChange = dailySalary;
+          }
+          await updateDoc(doc(db, "attendance_replacements", requestId), update);
+          await volunteerDialog(status === "diterima" ? "Tugas pengganti sudah diterima." : "Permintaan pengganti sudah ditolak.", { title: "Jawaban tersimpan", success: true });
+        } catch (error) {
+          await volunteerDialog(error.message || "Jawaban permintaan gagal disimpan. Periksa Firestore Rules.", { title: "Jawaban gagal disimpan" });
+        }
+      };
+      async function loadVolunteer(user) {
+        const email = String(user.email || "").trim().toLowerCase();
+        const accountSnapshot = await getDoc(doc(db, "app_users", email));
+        if (!accountSnapshot.exists() || !["relawan", "driver"].includes(accountSnapshot.data().role) || accountSnapshot.data().active !== true) throw new Error("Email Google ini belum didaftarkan sebagai relawan atau driver, atau aksesnya dinonaktifkan.");
+        if (user.emailVerified !== true) throw new Error("Verifikasi email akun Google ini sebelum melakukan absensi.");
+        if (accountSnapshot.data().role === "driver") {
+          const driverSnapshot = await getDoc(doc(db, "drivers", email));
+          if (!driverSnapshot.exists() || driverSnapshot.data().active === false) throw new Error("Profil driver tidak ditemukan atau sudah dinonaktifkan. Hubungi admin.");
+          const driver = driverSnapshot.data();
+          profile = { id: driverSnapshot.id, email, name: driver.name || accountSnapshot.data().driverName || "Driver", phone: driver.phone || accountSnapshot.data().driverPhone || "", platNomor: driver.platNomor || accountSnapshot.data().platNomor || "", isDriver: true };
+          await loadDriverDestinations(email, profile.name);
+          renderVolunteerPage();
+          return;
+        }
+        const volunteerSnapshot = await getDoc(doc(db, "attendance_volunteers", email));
+        if (!volunteerSnapshot.exists() || volunteerSnapshot.data().email !== email) throw new Error("Data relawan tidak ditemukan.");
+        profile = { id: volunteerSnapshot.id, ...volunteerSnapshot.data() };
+        if (profile.active === false) throw new Error("Akses login relawan ini sudah dinonaktifkan. Hubungi admin.");
+        profile.isAttendanceDriver = String(profile.divisionName || "").trim().toLowerCase() === "driver";
+        if (profile.isAttendanceDriver) await loadDriverDestinations(email, profile.name);
+        const today = workingDate();
+        const snapshot = await getDocs(query(collection(db, "attendance_records"), where("volunteerUid", "==", user.uid)));
+        userRecords = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+        const attendancePeriodSnapshot = await getDoc(doc(db, "attendance_config", "organization"));
+        volunteerAttendancePeriod = attendancePeriodSnapshot.exists() ? attendancePeriodSnapshot.data() : null;
+        todayRecords = {
+          pergi: userRecords.find((record) => !record.replacementRequestId && workDateForRecord(record) === today && record.punchType === "pergi") || null,
+          pulang: userRecords.find((record) => !record.replacementRequestId && workDateForRecord(record) === today && record.punchType === "pulang") || null,
+        };
+        renderVolunteerPage();
+      }
+      $("loginForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = $("loginButton");
+        $("loginError").classList.add("hidden");
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Memeriksa...';
+        try {
+          await signInWithPopup(auth, googleProvider);
+        } catch (error) {
+          setError(error.code === "auth/popup-closed-by-user" ? "Login dibatalkan." : "Login Google gagal. Pastikan akun Google sudah didaftarkan admin.");
+        } finally {
+          button.disabled = false;
+          button.innerHTML = '<i class="fa-solid fa-right-to-bracket mr-2"></i>Masuk Absensi';
+        }
+      });
+      async function beginAttendance(event) {
+        const user = auth.currentUser;
+        const attendanceType = event.detail?.type || event.currentTarget.dataset.attendanceType || "pergi";
+        const activeButton = event.currentTarget;
+        const replacementId = event.currentTarget.dataset.replacementRequestId || "";
+        const replacement = replacementId ? replacementRequests.find((request) => request.id === replacementId && request.status === "diterima" && request.targetEmail === String(user?.email || "").toLowerCase()) : null;
+        const workDate = replacement?.date || workingDate();
+        const existingPunch = userRecords.find((record) => String(record.replacementRequestId || "") === replacementId && workDateForRecord(record) === workDate && record.punchType === attendanceType);
+        const existingDeparture = userRecords.find((record) => String(record.replacementRequestId || "") === replacementId && workDateForRecord(record) === workDate && record.punchType === "pergi");
+        if (!user || !profile || existingPunch || (attendanceType === "pulang" && !existingDeparture)) return;
+        pendingAttendanceAssignment = replacement ? {
+          date: replacement.date,
+          divisionId: replacement.requesterDivisionId || "",
+          divisionName: replacement.requesterDivision || "",
+          workStart: replacement.requesterWorkStart || profile.workStart || "",
+          workEnd: replacement.requesterWorkEnd || profile.workEnd || "",
+          dailySalary: Number(replacement.dailySalary || 0),
+          replacementRequestId: replacement.id,
+        } : null;
+        pendingAttendanceType = attendanceType;
+        activeButton.disabled = true;
+        try {
+          if (!window.isSecureContext || !navigator.geolocation) throw new Error("Absensi lokasi membutuhkan HTTPS atau localhost dan izin lokasi.");
+          const settingsSnapshot = await getDoc(doc(db, "attendance_config", "organization"));
+          const config = settingsSnapshot.exists() ? settingsSnapshot.data() : {};
+          if (config.enabled !== true || !Number.isFinite(Number(config.latitude)) || !Number.isFinite(Number(config.longitude))) throw new Error("Lokasi absensi belum diatur admin. Hubungi admin SPPG.");
+          const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }));
+          const distanceMeters = distanceBetweenMeters(config.latitude, config.longitude, position.coords.latitude, position.coords.longitude);
+          const radiusMeters = Number(config.radiusMeters) || 100;
+          if (distanceMeters > radiusMeters) throw new Error(`Anda berada ${Math.round(distanceMeters)} meter dari dapur. Batas absensi ${Math.round(radiusMeters)} meter.`);
+          await openFaceCapture({ latitude: position.coords.latitude, longitude: position.coords.longitude, kitchenLatitude: Number(config.latitude), kitchenLongitude: Number(config.longitude), distanceMeters, radiusMeters, accuracyMeters: position.coords.accuracy }, attendanceType);
+        } catch (error) {
+          closeFaceCapture();
+          $("todayStatus").textContent = error.code === 1 ? "Izin lokasi ditolak. Aktifkan akses lokasi untuk melakukan absensi." : error.message || "Lokasi tidak dapat diperiksa. Coba lagi.";
+          activeButton.disabled = false;
+        }
+      }
+      document.querySelectorAll(".volunteer-nav-button").forEach((button) => button.addEventListener("click", () => setVolunteerPage(button.dataset.volunteerPage)));
+      $("captureFaceBtn").addEventListener("click", () => {
+        try { captureFace(); }
+        catch (error) { $("faceCaptureError").textContent = error.message; $("faceCaptureError").classList.remove("hidden"); }
+      });
+      $("retakeFaceBtn").addEventListener("click", () => {
+        capturedFaceDataUrl = "";
+        $("faceCameraVideo").classList.remove("hidden");
+        $("faceCapturePreview").classList.add("hidden");
+        $("captureFaceBtn").classList.remove("hidden");
+        $("retakeFaceBtn").classList.add("hidden");
+        $("submitFaceCheckinBtn").classList.add("hidden");
+      });
+      $("submitFaceCheckinBtn").addEventListener("click", async () => {
+        const user = auth.currentUser;
+        if (!user || !profile || !pendingLocation || !capturedFaceDataUrl) return;
+        const now = new Date();
+        const today = dateLocal(now);
+        const workDate = pendingAttendanceAssignment?.date || workingDate(now);
+        const attendanceType = pendingAttendanceType;
+        const recordId = `${photoRecordId(user, today, attendanceType)}${pendingAttendanceAssignment ? `_replacement_${pendingAttendanceAssignment.replacementRequestId}` : ""}`;
+        const recordRef = doc(db, "attendance_records", recordId);
+        const button = $("submitFaceCheckinBtn");
+        button.disabled = true;
+        button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>Mengirim...';
+        try {
+          if (!window.isSecureContext || !navigator.geolocation) throw new Error("Lokasi tidak bisa diverifikasi. Absensi memerlukan HTTPS atau localhost.");
+          const configSnapshot = await getDoc(doc(db, "attendance_config", "organization"));
+          const config = configSnapshot.exists() ? configSnapshot.data() : {};
+          if (config.enabled !== true || !Number.isFinite(Number(config.latitude)) || !Number.isFinite(Number(config.longitude))) throw new Error("Lokasi absensi tidak aktif atau belum diatur admin.");
+          const currentPosition = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }));
+          const radiusMeters = Number(config.radiusMeters) || 100;
+          const currentDistance = distanceBetweenMeters(Number(config.latitude), Number(config.longitude), currentPosition.coords.latitude, currentPosition.coords.longitude);
+          if (currentDistance > radiusMeters) throw new Error(`Absensi dibatalkan: lokasi Anda di luar radius. Jarak ${Math.round(currentDistance)} m, batas ${Math.round(radiusMeters)} m.`);
+          pendingLocation = { ...pendingLocation, latitude: currentPosition.coords.latitude, longitude: currentPosition.coords.longitude, kitchenLatitude: Number(config.latitude), kitchenLongitude: Number(config.longitude), distanceMeters: currentDistance, radiusMeters, accuracyMeters: currentPosition.coords.accuracy };
+          const confirmedAt = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "medium" }).format(new Date());
+          $("faceCaptureLocationHint").innerHTML = `<strong>Lokasi terverifikasi saat konfirmasi</strong><br>Koordinat: ${pendingLocation.latitude.toFixed(6)}, ${pendingLocation.longitude.toFixed(6)}<br>Jarak dari dapur: ${Math.round(pendingLocation.distanceMeters)} m (batas ${Math.round(pendingLocation.radiusMeters)} m)<br>Waktu konfirmasi: ${confirmedAt}`;
+          let drivePhoto;
+          try {
+            drivePhoto = await uploadAttendancePhotoToDrive(capturedFaceDataUrl, user, attendanceType, today);
+          } catch (uploadError) {
+            throw new Error(`Foto belum berhasil diunggah ke Drive: ${uploadError.message || "periksa izin Drive dan folder ABSENSI"}`);
+          }
+          const assignment = pendingAttendanceAssignment;
+          const data = { date: today, workDate, punchType: attendanceType, volunteerId: profile.id, volunteerUid: user.uid, volunteerName: profile.name || "", divisionId: assignment?.divisionId || profile.divisionId || "", divisionName: assignment?.divisionName || profile.divisionName || "", workHours: [assignment?.workStart || profile.workStart, assignment?.workEnd || profile.workEnd].filter(Boolean).join(" - "), dailySalary: assignment?.dailySalary ?? Number(profile.dailySalary || 0), replacementRequestId: assignment?.replacementRequestId || "", status: "Hadir", note: "", photoDataUrl: "", ...drivePhoto, latitude: Number(pendingLocation.latitude.toFixed(6)), longitude: Number(pendingLocation.longitude.toFixed(6)), distanceMeters: Math.round(pendingLocation.distanceMeters), radiusMeters: Math.round(pendingLocation.radiusMeters), accuracyMeters: Math.round(pendingLocation.accuracyMeters || 0), createdAt: serverTimestamp() };
+          await setDoc(recordRef, data);
+          const saved = await getDoc(recordRef);
+          userRecords.unshift({ id: recordId, ...(saved.data() || data) });
+          closeFaceCapture();
+          await loadVolunteer(user);
+        } catch (error) {
+          $("faceCaptureError").textContent = error.code === "permission-denied" ? "Akses absensi ditolak. Terapkan Firestore Rules terbaru, lalu coba lagi." : error.message || "Foto dan absensi gagal disimpan.";
+          $("faceCaptureError").classList.remove("hidden");
+        } finally {
+          button.disabled = false;
+          button.innerHTML = attendanceType === "pulang" ? '<i class="fa-solid fa-check mr-1"></i>Kirim absen pulang' : '<i class="fa-solid fa-check mr-1"></i>Kirim absen pergi';
+        }
+      });
+      $("closeFaceCaptureBtn").addEventListener("click", closeFaceCapture);
+      $("faceCaptureModal").addEventListener("click", (event) => { if (event.target === $("faceCaptureModal")) closeFaceCapture(); });
+      onAuthStateChanged(auth, async (user) => {
+        if (!user) {
+          profile = null;
+          stopReplacementListeners.forEach((stop) => stop());
+          stopReplacementListeners = [];
+          replacementRequests = [];
+          stopVolunteerAttendancePeriodListener?.();
+          stopVolunteerAttendancePeriodListener = null;
+          $("attendancePanel").classList.add("hidden");
+          $("loginPanel").classList.remove("hidden");
+          return;
+        }
+        try {
+          await loadVolunteer(user);
+          $("loginPanel").classList.add("hidden");
+          $("attendancePanel").classList.remove("hidden");
+          if (!profile.isDriver) {
+            attachReplacementListener(user);
+            attachVolunteerAttendancePeriodListener();
+            loadVolunteerMenuData();
+          }
+        } catch (error) {
+          setError(error.message || "Akun relawan tidak dapat dibuka.");
+          await signOut(auth);
+        }
+      });
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
+      }
+    </script>
+  </body>
+</html>
+
+
+
+
+
+
+
+

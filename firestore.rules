@@ -18,7 +18,7 @@ service cloud.firestore {
         || (signedIn()
           && exists(accountPath())
           && get(accountPath()).data.active == true
-          && get(accountPath()).data.role in ['super_admin', 'admin_logistik', 'ahli_gizi', 'akuntan', 'aslap']);
+          && get(accountPath()).data.role in ['super_admin', 'admin_logistik', 'ahli_gizi', 'akuntan', 'aslap', 'relawan']);
     }
 
     function isSuperAdmin() {
@@ -46,6 +46,30 @@ service cloud.firestore {
         || (hasActiveAccount() && get(accountPath()).data.role == 'akuntan');
     }
 
+    function isVolunteer() {
+      return hasActiveAccount() && get(accountPath()).data.role == 'relawan';
+    }
+
+    function isDriverAccount() {
+      return signedIn()
+        && exists(accountPath())
+        && get(accountPath()).data.active == true
+        && get(accountPath()).data.role == 'driver';
+    }
+
+    function isSchoolPic() {
+      return signedIn()
+        && exists(accountPath())
+        && get(accountPath()).data.active == true
+        && get(accountPath()).data.role == 'pic_sekolah';
+    }
+
+    function isVolunteerDriver() {
+      return isVolunteer()
+        && exists(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email))
+        && get(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email)).data.divisionName in ['DRIVER', 'Driver', 'driver'];
+    }
+
     function hasPremiumAppAccess() {
       return isDesignatedSuperAdmin()
         || hasActiveAccount();
@@ -54,7 +78,12 @@ service cloud.firestore {
     match /app_users/{email} {
       allow get: if signedIn() && (email == request.auth.token.email || isSuperAdmin());
       allow list: if isSuperAdmin();
-      allow create, delete: if isSuperAdmin() && email != request.auth.token.email;
+      allow create: if (isSuperAdmin() && email != request.auth.token.email)
+        || (isOperationalAdmin()
+          && request.resource.data.role in ['relawan', 'pic_sekolah']
+          && request.resource.data.active == true);
+      allow delete: if (isSuperAdmin() && email != request.auth.token.email)
+        || (isOperationalAdmin() && resource.data.role == 'relawan');
       allow update: if isSuperAdmin() && email != request.auth.token.email;
     }
 
@@ -87,7 +116,8 @@ service cloud.firestore {
     }
 
     match /app_settings/{settingId} {
-      allow read: if hasPremiumAppAccess();
+      allow get: if hasPremiumAppAccess() || (signedIn() && settingId == 'organization');
+      allow list: if hasPremiumAppAccess();
       allow write: if isOperationalAdmin();
     }
 
@@ -97,7 +127,8 @@ service cloud.firestore {
     }
 
     match /menus/{menuId} {
-      allow read: if hasPremiumAppAccess();
+      // Menu dan AKG adalah informasi publik bagi pengguna yang sudah login.
+      allow read: if hasPremiumAppAccess() || signedIn();
       allow write: if isOperationalAdmin()
         || (hasActiveAccount() && get(accountPath()).data.role == 'ahli_gizi');
     }
@@ -146,7 +177,15 @@ service cloud.firestore {
     }
 
     match /pms/{pmId} {
-      allow read: if hasPremiumAppAccess();
+      allow read: if hasPremiumAppAccess()
+        || (isDriverAccount()
+          && (resource.data.driverEmail == request.auth.token.email
+            || resource.data.driverId == request.auth.token.email))
+        || (isVolunteerDriver()
+          && (resource.data.driver == get(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email)).data.name
+            || resource.data.driverEmail == request.auth.token.email
+            || resource.data.driverId == request.auth.token.email))
+        || (signedIn() && resource.data.picEmail == request.auth.token.email);
       allow write: if isOperationalAdmin();
     }
 
@@ -164,8 +203,200 @@ service cloud.firestore {
       allow delete: if isOperationalAdmin();
     }
 
+    match /pm_school_daily/{recordId} {
+      allow read: if hasPremiumAppAccess()
+        || (isSchoolPic() && resource.data.picEmail == request.auth.token.email);
+      allow create, update: if isOperationalAdmin()
+        && request.resource.data.date is string
+        && request.resource.data.pmId is string
+        && request.resource.data.picEmail is string
+        && request.resource.data.totalPorsiInsentif is number
+        && request.resource.data.insentifPIC is number;
+      allow delete: if isOperationalAdmin();
+    }
+
+    match /attendance_volunteers/{volunteerId} {
+      allow read: if isOperationalAdmin()
+        || (isVolunteer() && resource.data.email == request.auth.token.email);
+      allow list: if isOperationalAdmin() || (isVolunteer() && request.query.limit <= 100);
+      allow create, update: if (isOperationalAdmin()
+          || (isVolunteer() && volunteerId == request.auth.token.email && request.resource.data.email == request.auth.token.email
+            && (resource == null || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid']))))
+        && request.resource.data.name is string;
+      allow delete: if isOperationalAdmin();
+    }
+
+    match /attendance_logins/{username} {
+      allow get: if isOperationalAdmin()
+        || (signedIn() && resource.data.authUid == request.auth.uid && isVolunteer());
+      allow list: if isOperationalAdmin();
+      allow create, update, delete: if isOperationalAdmin();
+    }
+
+    match /attendance_config/{configId} {
+      allow get: if isOperationalAdmin() || isVolunteer();
+      allow list: if false;
+      allow create, update: if isOperationalAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    match /attendance_divisions/{divisionId} {
+      allow read: if isOperationalAdmin();
+      allow create, update: if isOperationalAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.shifts is list
+        && request.resource.data.dailySalary is number
+        && request.resource.data.dailySalary >= 0;
+      allow delete: if isOperationalAdmin();
+    }
+
+    match /drivers/{driverId} {
+      allow read: if isOperationalAdmin()
+        || (isDriverAccount() && driverId == request.auth.token.email);
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    match /attendance_records/{recordId} {
+      allow read: if isOperationalAdmin()
+        || (isVolunteer() && resource.data.volunteerUid == request.auth.uid);
+      allow create: if request.resource.data.date is string
+        && request.resource.data.volunteerId is string
+        && request.resource.data.status is string
+        && (isOperationalAdmin()
+          || (signedIn()
+            && request.resource.data.punchType in ['pergi', 'pulang']
+            && recordId == request.resource.data.volunteerId + '_' + request.resource.data.date + '_' + request.resource.data.punchType
+            && request.resource.data.volunteerUid == request.auth.uid
+            && isVolunteer()
+            && request.resource.data.status == 'Hadir'
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.photoDataUrl is string
+            && request.resource.data.photoDataUrl == ''
+            && request.resource.data.driveFileId is string
+            && request.resource.data.driveFileId.size() > 0
+            && request.resource.data.driveUrl is string
+            && request.resource.data.driveFolderId == '19nDmbJcySgFedWNmaVo7NP-YrHMGfraq'
+            && request.resource.data.driveUploadedAt is string
+            && request.resource.data.latitude is number
+            && request.resource.data.latitude >= -90
+            && request.resource.data.latitude <= 90
+            && request.resource.data.longitude is number
+            && request.resource.data.longitude >= -180
+            && request.resource.data.longitude <= 180
+            && request.resource.data.distanceMeters is number
+            && request.resource.data.radiusMeters == get(/databases/$(database)/documents/attendance_config/organization).data.radiusMeters
+            && get(/databases/$(database)/documents/attendance_config/organization).data.enabled == true
+            && request.resource.data.distanceMeters <= get(/databases/$(database)/documents/attendance_config/organization).data.radiusMeters
+            && get(/databases/$(database)/documents/attendance_volunteers/$(request.resource.data.volunteerId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/attendance_volunteers/$(request.resource.data.volunteerId)).data.active == true
+            && (request.resource.data.punchType == 'pergi'
+              || exists(/databases/$(database)/documents/attendance_records/$(request.resource.data.volunteerId + '_' + request.resource.data.date + '_pergi')))));
+      allow create: if isVolunteer()
+        && request.resource.data.date is string
+        && request.resource.data.volunteerId == request.auth.token.email
+        && request.resource.data.volunteerUid == request.auth.uid
+        && request.resource.data.status == 'Hadir'
+        && request.resource.data.punchType in ['pergi', 'pulang']
+        && request.resource.data.replacementRequestId is string
+        && ((request.resource.data.replacementRequestId == ''
+            && recordId == request.auth.token.email + '_' + request.resource.data.date + '_' + request.resource.data.punchType)
+          || (request.resource.data.replacementRequestId.size() > 0
+            && recordId == request.auth.token.email + '_' + request.resource.data.date + '_' + request.resource.data.punchType + '_replacement_' + request.resource.data.replacementRequestId
+            && exists(/databases/$(database)/documents/attendance_replacements/$(request.resource.data.replacementRequestId))
+            && get(/databases/$(database)/documents/attendance_replacements/$(request.resource.data.replacementRequestId)).data.status == 'diterima'
+            && get(/databases/$(database)/documents/attendance_replacements/$(request.resource.data.replacementRequestId)).data.targetEmail == request.auth.token.email
+            && get(/databases/$(database)/documents/attendance_replacements/$(request.resource.data.replacementRequestId)).data.date == request.resource.data.workDate))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.photoDataUrl is string
+        && request.resource.data.photoDataUrl == ''
+        && request.resource.data.driveFileId is string
+        && request.resource.data.driveFileId.size() > 0
+        && request.resource.data.driveUrl is string
+        && request.resource.data.driveFolderId == '19nDmbJcySgFedWNmaVo7NP-YrHMGfraq'
+        && request.resource.data.driveUploadedAt is string
+        && request.resource.data.latitude is number
+        && request.resource.data.longitude is number
+        && request.resource.data.distanceMeters is number
+        && request.resource.data.radiusMeters == get(/databases/$(database)/documents/attendance_config/organization).data.radiusMeters
+        && request.resource.data.distanceMeters <= request.resource.data.radiusMeters
+        && get(/databases/$(database)/documents/attendance_config/organization).data.enabled == true
+        && get(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email)).data.active == true
+        && (request.resource.data.punchType == 'pergi'
+          || exists(/databases/$(database)/documents/attendance_records/$(request.auth.token.email + '_' + request.resource.data.date + '_pergi'))
+          || (request.resource.data.replacementRequestId.size() > 0
+            && exists(/databases/$(database)/documents/attendance_records/$(request.auth.token.email + '_' + request.resource.data.date + '_pergi_replacement_' + request.resource.data.replacementRequestId))));
+      allow update, delete: if isOperationalAdmin();
+      allow update: if signedIn()
+        && isVolunteer()
+        && resource.data.volunteerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['driveFileId', 'driveUrl', 'driveFolderId', 'driveUploadedAt'])
+        && request.resource.data.driveFolderId == '19nDmbJcySgFedWNmaVo7NP-YrHMGfraq'
+        && request.resource.data.driveFileId is string
+        && request.resource.data.driveUrl is string
+        && request.resource.data.driveUploadedAt is string;
+    }
+
+    match /attendance_replacements/{requestId} {
+      allow read: if isOperationalAdmin()
+        || (isVolunteer()
+          && (resource.data.requesterEmail == request.auth.token.email
+            || resource.data.targetEmail == request.auth.token.email));
+      allow create: if isVolunteer()
+        && request.resource.data.requesterEmail == request.auth.token.email
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.targetEmail is string
+        && request.resource.data.targetEmail != request.auth.token.email
+        && exists(/databases/$(database)/documents/attendance_volunteers/$(request.resource.data.targetEmail))
+        && get(/databases/$(database)/documents/attendance_volunteers/$(request.resource.data.targetEmail)).data.active == true
+        && exists(/databases/$(database)/documents/app_users/$(request.resource.data.targetEmail))
+        && get(/databases/$(database)/documents/app_users/$(request.resource.data.targetEmail)).data.role == 'relawan'
+        && get(/databases/$(database)/documents/app_users/$(request.resource.data.targetEmail)).data.active == true
+        && request.resource.data.targetName is string
+        && request.resource.data.requesterName is string
+        && request.resource.data.requesterDivisionId is string
+        && request.resource.data.dailySalary is number
+        && request.resource.data.dailySalary >= 0
+        && request.resource.data.requesterDivisionId == get(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email)).data.divisionId
+        && request.resource.data.dailySalary == get(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email)).data.get('dailySalary', 0)
+        && request.resource.data.date is string
+        && request.resource.data.reason is string
+        && request.resource.data.status == 'menunggu'
+        && request.resource.data.responseReason == ''
+        && request.resource.data.createdAt == request.time;
+      allow update: if isVolunteer()
+        && resource.data.targetEmail == request.auth.token.email
+        && resource.data.status == 'menunggu'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'responseReason', 'respondedAt'])
+        && request.resource.data.status in ['diterima', 'ditolak']
+        && request.resource.data.respondedAt == request.time
+        && request.resource.data.status == 'ditolak'
+        && request.resource.data.responseReason is string;
+      allow update: if isVolunteer()
+        && resource.data.targetEmail == request.auth.token.email
+        && resource.data.status == 'menunggu'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'responseReason', 'respondedAt', 'requesterSalaryChange', 'targetSalaryChange'])
+        && request.resource.data.status == 'diterima'
+        && request.resource.data.responseReason == ''
+        && request.resource.data.respondedAt == request.time
+        && request.resource.data.requesterSalaryChange == -resource.data.dailySalary
+        && request.resource.data.targetSalaryChange == resource.data.dailySalary;
+      allow update: if isVolunteer()
+        && resource.data.targetEmail == request.auth.token.email
+        && resource.data.status == 'menunggu'
+        && !resource.data.keys().hasAny(['dailySalary'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'responseReason', 'respondedAt', 'requesterSalaryChange', 'targetSalaryChange'])
+        && request.resource.data.status == 'diterima'
+        && request.resource.data.responseReason == ''
+        && request.resource.data.respondedAt == request.time
+        && request.resource.data.requesterSalaryChange == 0
+        && request.resource.data.targetSalaryChange == 0;
+      allow delete: if isOperationalAdmin();
+    }
+
     match /{document=**} {
-      allow read, write: if false;
+      // Super Admin memiliki akses penuh, termasuk koleksi baru yang belum
+      // memiliki aturan khusus. Role lain tetap mengikuti aturan per koleksi.
+      allow read, write: if isSuperAdmin();
     }
   }
 }

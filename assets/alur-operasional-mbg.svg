@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1530" role="img" aria-labelledby="title desc">
+  <title id="title">Alur kerja pengelolaan MBG</title>
+  <desc id="desc">Lima tahap dari penetapan penerima manfaat oleh Aslap sampai pembuatan surat permintaan pembayaran oleh Akuntan.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#eff6ff"/><stop offset="1" stop-color="#f0fdfa"/></linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#0369a1"/><stop offset="1" stop-color="#0891b2"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0f172a" flood-opacity=".08"/></filter>
+  </defs>
+  <rect width="1000" height="1530" rx="34" fill="url(#bg)"/>
+  <text x="500" y="68" text-anchor="middle" fill="#0f172a" font-family="Inter,Arial,sans-serif" font-size="34" font-weight="800">ALUR KERJA PENGELOLAAN MBG</text>
+  <text x="500" y="108" text-anchor="middle" fill="#475569" font-family="Inter,Arial,sans-serif" font-size="19">Dari penetapan penerima manfaat hingga pembayaran</text>
+  <path d="M500 340v42m0 218v42m0 218v42m0 218v42" stroke="#94a3b8" stroke-width="7" stroke-linecap="round" stroke-dasharray="2 15"/>
+
+  <g filter="url(#shadow)"><rect x="70" y="150" width="860" height="190" rx="24" fill="#fff"/><rect x="70" y="150" width="12" height="190" rx="6" fill="#0284c7"/></g>
+  <circle cx="130" cy="205" r="29" fill="#e0f2fe"/><text x="130" y="215" text-anchor="middle" fill="#0369a1" font-family="Arial,sans-serif" font-size="28" font-weight="800">1</text>
+  <text x="180" y="207" fill="#0f172a" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="800">Tetapkan Penerima Manfaat</text>
+  <rect x="180" y="224" width="100" height="30" rx="15" fill="#dbeafe"/><text x="230" y="245" text-anchor="middle" fill="#1d4ed8" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="700">ASLAP</text>
+  <text x="180" y="285" fill="#475569" font-family="Inter,Arial,sans-serif" font-size="18">Buka menu Penerima Manfaat, lalu tentukan jumlah penerima.</text>
+  <text x="180" y="314" fill="#64748b" font-family="Inter,Arial,sans-serif" font-size="15">Data jumlah porsi menjadi acuan penyusunan menu dan PO.</text>
+
+  <g filter="url(#shadow)"><rect x="70" y="410" width="860" height="190" rx="24" fill="#fff"/><rect x="70" y="410" width="12" height="190" rx="6" fill="#10b981"/></g>
+  <circle cx="130" cy="465" r="29" fill="#d1fae5"/><text x="130" y="475" text-anchor="middle" fill="#047857" font-family="Arial,sans-serif" font-size="28" font-weight="800">2</text>
+  <text x="180" y="467" fill="#0f172a" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="800">Susun Menu dan Purchase Order</text>
+  <rect x="180" y="484" width="130" height="30" rx="15" fill="#d1fae5"/><text x="245" y="505" text-anchor="middle" fill="#047857" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="700">AHLI GIZI</text>
+  <text x="180" y="545" fill="#475569" font-family="Inter,Arial,sans-serif" font-size="18">Di menu Menu &amp; PO, isi nama menu, AKG, jumlah porsi,</text>
+  <text x="180" y="574" fill="#64748b" font-family="Inter,Arial,sans-serif" font-size="17">dan bahan baku. PO menjadi acuan barang yang harus diterima.</text>
+
+  <g filter="url(#shadow)"><rect x="70" y="670" width="860" height="190" rx="24" fill="#fff"/><rect x="70" y="670" width="12" height="190" rx="6" fill="#8b5cf6"/></g>
+  <circle cx="130" cy="725" r="29" fill="#ede9fe"/><text x="130" y="735" text-anchor="middle" fill="#6d28d9" font-family="Arial,sans-serif" font-size="28" font-weight="800">3</text>
+  <text x="180" y="727" fill="#0f172a" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="800">Catat Barang yang Datang</text>
+  <rect x="180" y="744" width="185" height="30" rx="15" fill="#ede9fe"/><text x="272" y="765" text-anchor="middle" fill="#6d28d9" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="700">ADMIN + ASLAP</text>
+  <text x="180" y="805" fill="#475569" font-family="Inter,Arial,sans-serif" font-size="18">Di Admin Penerimaan, cocokkan barang dengan PO.</text>
+  <text x="180" y="834" fill="#64748b" font-family="Inter,Arial,sans-serif" font-size="17">Isi jumlah yang benar-benar datang dan unggah foto penerimaan.</text>
+
+  <g filter="url(#shadow)"><rect x="70" y="930" width="860" height="190" rx="24" fill="#fff"/><rect x="70" y="930" width="12" height="190" rx="6" fill="#f59e0b"/></g>
+  <circle cx="130" cy="985" r="29" fill="#fef3c7"/><text x="130" y="995" text-anchor="middle" fill="#b45309" font-family="Arial,sans-serif" font-size="28" font-weight="800">4</text>
+  <text x="180" y="987" fill="#0f172a" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="800">Verifikasi Penerimaan Barang</text>
+  <rect x="180" y="1004" width="110" height="30" rx="15" fill="#fef3c7"/><text x="235" y="1025" text-anchor="middle" fill="#b45309" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="700">AKUNTAN</text>
+  <text x="180" y="1065" fill="#475569" font-family="Inter,Arial,sans-serif" font-size="18">Buka Kelola Barang untuk memeriksa jumlah dan foto</text>
+  <text x="180" y="1094" fill="#64748b" font-family="Inter,Arial,sans-serif" font-size="17">penerimaan, lalu verifikasi barang yang sudah sesuai.</text>
+
+  <g filter="url(#shadow)"><rect x="70" y="1190" width="860" height="190" rx="24" fill="#fff"/><rect x="70" y="1190" width="12" height="190" rx="6" fill="#ec4899"/></g>
+  <circle cx="130" cy="1245" r="29" fill="#fce7f3"/><text x="130" y="1255" text-anchor="middle" fill="#be185d" font-family="Arial,sans-serif" font-size="28" font-weight="800">5</text>
+  <text x="180" y="1247" fill="#0f172a" font-family="Inter,Arial,sans-serif" font-size="25" font-weight="800">Buat Surat Permintaan Pembayaran</text>
+  <rect x="180" y="1264" width="110" height="30" rx="15" fill="#fce7f3"/><text x="235" y="1285" text-anchor="middle" fill="#be185d" font-family="Inter,Arial,sans-serif" font-size="15" font-weight="700">AKUNTAN</text>
+  <text x="180" y="1325" fill="#475569" font-family="Inter,Arial,sans-serif" font-size="18">Jika barang sudah sesuai, buka Surat Menyurat</text>
+  <text x="180" y="1354" fill="#64748b" font-family="Inter,Arial,sans-serif" font-size="17">dan buat surat permintaan pembayaran.</text>
+
+  <text x="500" y="1450" text-anchor="middle" fill="#64748b" font-family="Inter,Arial,sans-serif" font-size="16" font-weight="600">Penerimaan diverifikasi sebelum pembayaran diproses</text>
+</svg>

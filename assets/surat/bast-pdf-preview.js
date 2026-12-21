@@ -6,19 +6,19 @@ window.renderBastPdfPreview = async function (data, PDFLib, fontkit, loading) {
     if (!document.getElementById("bastProgressStyles")) {
       const progressStyles = document.createElement("style");
       progressStyles.id = "bastProgressStyles";
-      progressStyles.textContent = ".loading.progress:before{display:none}";
+      progressStyles.textContent = ".loading.progress:before{display:none}.bast-progress-card{width:min(360px,88vw);margin:0 auto;padding:28px 24px;border:1px solid #e2e8f0;border-radius:24px;background:linear-gradient(145deg,#fff 0%,#f8fbff 100%);box-shadow:0 18px 48px rgba(15,23,42,.12);font:14px/1.5 Arial,sans-serif;color:#334155}.bast-progress-ring{--progress-angle:0deg;position:relative;display:grid;width:112px;height:112px;margin:0 auto 20px;place-items:center;border-radius:50%;background:conic-gradient(#0284c7 var(--progress-angle),#dbeafe 0);box-shadow:0 8px 24px rgba(2,132,199,.14)}.bast-progress-ring:before{content:'';position:absolute;inset:8px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 1px #eaf1f8}.bast-progress-value{position:relative;z-index:1;color:#0369a1;font-size:22px;font-weight:800;letter-spacing:-.04em}.bast-progress-kicker{margin:0;text-align:center;color:#0284c7;font-size:10px;font-weight:800;letter-spacing:.13em;text-transform:uppercase}.bast-progress-title{margin:5px 0 4px;text-align:center;color:#0f172a;font-size:17px;font-weight:750}.bast-progress-message{min-height:21px;margin:0;text-align:center;color:#64748b;font-size:12px}.bast-progress-dots{display:flex;justify-content:center;gap:5px;margin-top:18px}.bast-progress-dots i{width:5px;height:5px;border-radius:50%;background:#7dd3fc;animation:bastPulse 1s ease-in-out infinite}.bast-progress-dots i:nth-child(2){animation-delay:.15s}.bast-progress-dots i:nth-child(3){animation-delay:.3s}@keyframes bastPulse{50%{opacity:.35;transform:scale(.75)}}@media(prefers-reduced-motion:reduce){.bast-progress-dots i{animation:none}}";
       document.head.appendChild(progressStyles);
     }
     loading.classList.add("progress");
     loading.classList.remove("error");
     loading.style.display = "block";
     loading.style.padding = "24px";
-    loading.innerHTML = `<div style="width:min(420px,85vw);margin:0 auto;font:14px Arial,sans-serif;color:#334155"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px"><span data-progress-message></span><strong data-progress-value style="color:#0369a1"></strong></div><div role="progressbar" aria-valuemin="0" aria-valuemax="100" style="height:10px;overflow:hidden;border-radius:999px;background:#dbe5ef"><div data-progress-bar style="width:0;height:100%;border-radius:999px;background:linear-gradient(90deg,#0284c7,#10b981);transition:width .25s ease"></div></div></div>`;
+    loading.innerHTML = `<section class="bast-progress-card" role="status" aria-live="polite"><div class="bast-progress-ring" role="progressbar" aria-label="Progres pembuatan PDF BAST" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="bast-progress-value" data-progress-value>0%</span></div><p class="bast-progress-kicker">Dokumen BAST</p><h2 class="bast-progress-title">Menyiapkan pratinjau</h2><p class="bast-progress-message" data-progress-message></p><div class="bast-progress-dots" aria-hidden="true"><i></i><i></i><i></i></div></section>`;
     loading.querySelector("[data-progress-message]").textContent = String(message);
     loading.querySelector("[data-progress-value]").textContent = `${value}%`;
-    const progressBar = loading.querySelector("[role='progressbar']");
-    progressBar.setAttribute("aria-valuenow", String(value));
-    loading.querySelector("[data-progress-bar]").style.width = `${value}%`;
+    const progressRing = loading.querySelector("[role='progressbar']");
+    progressRing.setAttribute("aria-valuenow", String(value));
+    progressRing.style.setProperty("--progress-angle", `${value * 3.6}deg`);
   };
   setProgress(2, "Memuat template PDF...");
   const response = await fetch(data.templateUrl);

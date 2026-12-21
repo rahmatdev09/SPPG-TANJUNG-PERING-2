@@ -1,0 +1,915 @@
+<!doctype html>
+<html lang="id" class="h-full bg-slate-50">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Absensi Relawan | MBG System</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#0284c7" />
+    <link rel="icon" href="./assets/icon-192.svg" type="image/svg+xml" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              brand: {
+                50: "#f0f9ff",
+                100: "#e0f2fe",
+                500: "#0ea5e9",
+                600: "#0284c7",
+                700: "#0369a1",
+              },
+            },
+            fontFamily: {
+              sans: ["Inter", "sans-serif"],
+            },
+          },
+        },
+      };
+    </script>
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="./styles.css" />
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+  </head>
+  <body
+    class="h-full flex bg-slate-50 text-slate-800 antialiased overflow-x-hidden"
+  >
+    <aside
+      id="sidebar"
+      class="fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-300 transform -translate-x-full lg:translate-x-0 transition-transform duration-300 ease-in-out flex flex-col justify-between shadow-2xl"
+    >
+      <div>
+        <div
+          class="h-20 flex items-center px-6 border-b border-slate-800 gap-3"
+        >
+          <div
+            class="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 to-emerald-400 flex items-center justify-center text-white shadow-lg shadow-sky-500/20"
+          >
+            <i class="fa-solid fa-utensils text-lg"></i>
+          </div>
+          <div>
+            <h1
+              class="font-bold text-white tracking-wide text-base leading-tight"
+            >
+              MBG System
+            </h1>
+            <p class="text-xs text-sky-400 font-medium">Makan Bergizi Gratis</p>
+          </div>
+        </div>
+
+        <nav class="p-4 space-y-1.5 font-medium text-sm">
+          <a
+            href="./index.html"
+            id="nav-dashboard"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+          >
+            <i class="fa-solid fa-chart-pie w-5 text-center"></i>
+            <span>Dashboard</span>
+          </a>
+          <a
+            href="./barang.html"
+            id="nav-barang"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 bg-sky-600 text-white shadow-md shadow-sky-600/30"
+          >
+            <i class="fa-solid fa-boxes-stacked w-5 text-center"></i>
+            <span>Kelola Barang</span>
+          </a>
+          <a
+            href="./stok.html"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+            ><i class="fa-solid fa-boxes-packing w-5 text-center"></i
+            ><span>Stok Barang</span></a
+          >
+          <a
+            href="./menu.html"
+            id="nav-menu"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+            ><i class="fa-solid fa-utensils w-5 text-center"></i
+            ><span>Menu &amp; PO</span></a
+          >
+          <a
+            href="./supplier.html"
+            id="nav-supplier"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+          >
+            <i class="fa-solid fa-truck-field w-5 text-center"></i>
+            <span>Data Supplier</span>
+          </a>
+          
+          <a
+            href="./pm.html"
+            id="nav-pm"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+          >
+            <i class="fa-solid fa-hospital-user w-5 text-center"></i>
+            <span>Penerima Manfaat</span>
+          </a>
+          <a
+            href="./dokumen.html"
+            id="nav-dokumen"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+          >
+            <i class="fa-solid fa-file-contract w-5 text-center"></i>
+            <span>Dokumen & LPJ</span>
+          </a>
+          <a
+            href="./user.html"
+            id="nav-users"
+            class="nav-item hidden flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+            ><i class="fa-solid fa-users-gear w-5 text-center"></i
+            ><span>Pengguna</span></a
+          >
+          <a
+            href="./setting.html"
+            id="nav-setting"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+            ><i class="fa-solid fa-gear w-5 text-center"></i
+            ><span>Setting</span></a
+          >
+          <a
+            href="./tentang.html"
+            id="nav-tentang"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
+            ><i class="fa-solid fa-circle-info w-5 text-center"></i
+            ><span>Tentang</span></a
+          >
+        </nav>
+      </div>
+
+      <div
+        class="p-4 border-t border-slate-800 text-xs text-slate-500 flex flex-col gap-1"
+      >
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-slate-400">MBG Mobile PWA</span>
+          <span
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+            >v2.4 Online</span
+          >
+        </div>
+        <button
+          id="installAppBtn"
+          type="button"
+          class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+        >
+          <i class="fa-solid fa-download"></i><span>Install aplikasi</span>
+        </button>
+        <p class="text-[11px] text-slate-500">
+          Kementerian / Badan Gizi Nasional
+        </p>
+      </div>
+    </aside>
+
+    <div
+      id="sidebarOverlay"
+      onclick="toggleSidebar(false)"
+      class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-30 hidden lg:hidden"
+    ></div>
+
+    <div class="flex-1 lg:ml-64 flex flex-col min-h-screen">
+      <header
+        class="bg-white border-b border-slate-200 sticky top-0 z-20 py-5 px-6 sm:px-10 flex items-center justify-between shadow-sm"
+      >
+        <div class="flex items-center gap-4">
+          <button
+            onclick="toggleSidebar(true)"
+            class="lg:hidden p-2.5 text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
+          >
+            <i class="fa-solid fa-bars text-xl"></i>
+          </button>
+          <div>
+            <h2
+              id="pageTitle"
+              class="text-xl font-bold text-slate-800 tracking-tight"
+            >
+              Kelola Barang Logistik MBG
+            </h2>
+            <p id="pageSubTitle" class="text-xs text-slate-500 hidden sm:block">
+              Data bahan gizi menurut kebutuhan dan distribusi
+            </p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <div
+            class="hidden md:flex items-center gap-2 px-3 py-1.5 bg-slate-100 text-slate-600 text-xs font-semibold rounded-xl border border-slate-200"
+          >
+            <i class="fa-regular fa-calendar text-sky-600"></i>
+            <span id="currentDateStr">--</span>
+          </div>
+          <div id="authContainer">
+            <button
+              onclick="handleLoginClick()"
+              class="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs rounded-xl shadow-md shadow-sky-600/20 transition-all"
+            >
+              <i class="fa-brands fa-google text-sm"></i>
+              <span>Login Google</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+            <main class="mx-auto w-full max-w-7xl flex-1 space-y-6 p-5 sm:p-8">
+        <section class="overflow-hidden rounded-2xl bg-gradient-to-r from-sky-700 to-cyan-600 p-6 text-white shadow-sm sm:p-8">
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex items-center gap-4"><div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-xl"><i class="fa-solid fa-clipboard-user"></i></div><div><h2 class="text-xl font-bold">Absensi Relawan</h2><p class="mt-1 text-sm text-sky-100">Kelola akun, divisi, jam kerja, dan riwayat kehadiran.</p></div></div>
+            <a href="./absensi-relawan.html" target="_blank" class="rounded-xl bg-white/15 px-4 py-2.5 text-center text-xs font-bold text-white hover:bg-white/25"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Buka Login Relawan</a>
+          </div>
+        </section>
+        <nav aria-label="Submenu Absensi" class="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+          <a data-absensi-card="relawan" href="./absensi.html?tab=relawan" class="whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-users mr-2"></i>Relawan</a>
+          <a data-absensi-card="divisi" href="./absensi.html?tab=divisi" class="whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-layer-group mr-2"></i>Divisi &amp; Jam Kerja</a>
+          <a data-absensi-card="riwayat" href="./absensi.html?tab=riwayat" class="whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-clock-rotate-left mr-2"></i>Riwayat</a>
+          <a data-absensi-card="pengaturan" href="./absensi.html?tab=pengaturan" class="whitespace-nowrap rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-gear mr-2"></i>Pengaturan</a>
+        </nav>
+        <section id="absensiSettingsPanel" class="relative z-0 hidden overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div><h2 class="text-sm font-bold text-slate-800"><i class="fa-solid fa-location-dot mr-2 text-sky-600"></i>Lokasi Absensi</h2><p id="absensiKitchenMapStatus" class="mt-1 text-xs text-slate-500">Memuat lokasi dapur...</p></div>
+            <a id="absensiKitchenMapLink" href="#" target="_blank" rel="noopener" class="hidden rounded-lg bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 hover:bg-sky-100"><i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>Buka peta</a>
+          </div>
+          <form id="absensiRadiusForm" onsubmit="saveAttendanceRadiusFromAbsensi(event)" class="mb-4 flex flex-col gap-3 rounded-xl border border-sky-100 bg-sky-50/70 p-3 sm:flex-row sm:items-end sm:justify-between">
+            <label class="block text-xs font-semibold text-slate-700">Radius absensi relawan (meter)<input id="absensiRadiusMeters" type="number" min="20" max="2000" step="10" value="100" required class="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm sm:w-48"></label>
+            <div class="flex items-center gap-3"><span class="text-[10px] text-slate-500">Batas jarak dari titik dapur</span><button id="absensiRadiusSaveBtn" type="submit" class="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-floppy-disk mr-1"></i>Simpan radius</button></div>
+          </form>
+          <div id="absensiKitchenMap" class="relative z-0 h-64 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 sm:h-80" role="img" aria-label="Peta lokasi dapur dan radius absensi"></div>
+          <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-slate-500"><span class="inline-flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full bg-sky-600"></span>Titik dapur</span><span class="inline-flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full border-2 border-sky-500 bg-sky-100"></span>Radius absensi</span><span id="absensiKitchenMapRadius" class="font-semibold text-slate-700"></span></div>
+        </section>
+        <section id="absensiDataPanel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+          <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div><h2 id="absensiSectionTitle" class="text-base font-bold text-slate-800">Relawan</h2><p id="absensiSectionDescription" class="mt-1 text-xs text-slate-500">Kelola data relawan dan penempatan divisi.</p></div>
+            <div class="flex flex-wrap gap-2">
+              <button id="absensiAddVolunteerBtn" type="button" onclick="openAbsensiVolunteerModal()" class="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-plus mr-1"></i>Tambah Relawan</button>
+              <button id="absensiAddDivisionBtn" type="button" onclick="openAbsensiDivisionModal()" class="hidden rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-plus mr-1"></i>Tambah Divisi</button>
+              <button id="absensiAddRecordBtn" type="button" onclick="openAbsensiRecordModal()" class="hidden rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-plus mr-1"></i>Catat Kehadiran</button>
+            </div>
+          </div>
+          <div id="absensiPageContent" class="overflow-x-auto"></div>
+        </section>
+      </main>
+      <div id="absensiVolunteerModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+        <form onsubmit="saveAbsensiVolunteer(event)" class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+          <div class="mb-5 flex items-start justify-between"><div><h2 id="absensiVolunteerModalTitle" class="text-lg font-bold">Tambah Relawan</h2><p class="mt-1 text-xs text-slate-500">Isi data dan pilih divisi.</p></div><button type="button" onclick="closeAbsensiModal('absensiVolunteerModal')" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></div>
+          <input id="absensiVolunteerId" type="hidden"><div class="space-y-3"><label class="block text-xs font-semibold">Nama relawan<input id="absensiVolunteerName" required maxlength="100" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" placeholder="Nama lengkap"></label><label class="block text-xs font-semibold">Email Google relawan<input id="absensiVolunteerEmail" type="email" required maxlength="254" autocomplete="email" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" placeholder="nama@gmail.com"></label><p class="-mt-2 text-[10px] text-slate-500">Akun ini langsung didaftarkan sebagai role Relawan. Login menggunakan tombol Google di halaman absensi.</p><label class="block text-xs font-semibold">Divisi<select id="absensiVolunteerDivision" onchange="updateAbsensiVolunteerDriverFields()" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"></select></label><div id="absensiVolunteerDriverFields" class="hidden grid grid-cols-1 gap-3 rounded-xl border border-sky-100 bg-sky-50/60 p-3"><label class="block text-xs font-semibold">Nomor telepon driver<input id="absensiVolunteerPhone" type="tel" maxlength="30" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" placeholder="Contoh: 081234567890"></label><label class="block text-xs font-semibold">Plat nomor kendaraan<input id="absensiVolunteerPlate" maxlength="20" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" placeholder="Contoh: B 1234 ABC"></label></div></div>
+          <div class="mt-6 flex justify-end gap-2"><button type="button" onclick="closeAbsensiModal('absensiVolunteerModal')" class="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-600">Batal</button><button type="submit" class="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white">Simpan Relawan</button></div>
+        </form>
+      </div>
+      <div id="absensiDivisionModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+        <form onsubmit="saveAbsensiDivision(event)" class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+          <div class="mb-5 flex items-start justify-between"><div><h2 id="absensiDivisionModalTitle" class="text-lg font-bold">Tambah Divisi</h2><p class="mt-1 text-xs text-slate-500">Isi nama divisi dan jam kerja.</p></div><button type="button" onclick="closeAbsensiModal('absensiDivisionModal')" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></div>
+          <input id="absensiDivisionId" type="hidden"><label class="block text-xs font-semibold">Nama divisi<input id="absensiDivisionName" required maxlength="100" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm" placeholder="Contoh: Persiapan bahan"></label><div class="mt-3 grid grid-cols-2 gap-3"><label class="text-xs font-semibold">Jam mulai<input id="absensiDivisionWorkStart" type="time" required oninput="updateAbsensiDivisionHoursHint()" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"></label><label class="text-xs font-semibold">Jam selesai<input id="absensiDivisionWorkEnd" type="time" required oninput="updateAbsensiDivisionHoursHint()" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"></label></div><p id="absensiDivisionHoursHint" class="mt-2 hidden rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800"><i class="fa-regular fa-moon mr-1"></i>Jam kerja lintas hari: berakhir pada hari berikutnya.</p><label class="mt-3 block text-xs font-semibold">Gaji per hari kerja<div class="relative mt-1.5"><span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-slate-500">Rp</span><input id="absensiDivisionDailySalary" type="text" inputmode="numeric" autocomplete="off" required oninput="formatAbsensiDivisionSalaryInput(this)" class="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-3 text-sm" placeholder="Contoh: 100.000"></div></label><p class="mt-1 text-[10px] text-slate-500">Jika pengganti menerima tugas, nilai ini dipindahkan dari gaji relawan yang absen ke pengganti.</p>
+          <div class="mt-6 flex justify-end gap-2"><button type="button" onclick="closeAbsensiModal('absensiDivisionModal')" class="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-600">Batal</button><button type="submit" class="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white">Simpan Divisi</button></div>
+        </form>
+      </div>
+      <div id="absensiRecordModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+        <form onsubmit="saveAbsensiRecord(event)" class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+          <div class="mb-5 flex items-start justify-between"><div><h2 class="text-lg font-bold">Catat Kehadiran</h2><p class="mt-1 text-xs text-slate-500">Pilih relawan dan status kehadirannya.</p></div><button type="button" onclick="closeAbsensiModal('absensiRecordModal')" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></div>
+          <div class="space-y-3"><label class="block text-xs font-semibold">Tanggal<input id="absensiRecordDate" type="date" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"></label><label class="block text-xs font-semibold">Relawan<select id="absensiRecordVolunteer" required class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"></select></label><label class="block text-xs font-semibold">Status<select id="absensiRecordStatus" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"><option>Hadir</option><option>Terlambat</option><option>Izin</option><option>Sakit</option><option>Alpa</option></select></label><label class="block text-xs font-semibold">Catatan<textarea id="absensiRecordNote" rows="2" maxlength="300" class="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"></textarea></label></div>
+          <div class="mt-6 flex justify-end gap-2"><button type="button" onclick="closeAbsensiModal('absensiRecordModal')" class="rounded-xl bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-600">Batal</button><button type="submit" class="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white">Simpan Kehadiran</button></div>
+        </form>
+      </div>
+      <div id="absensiVolunteerDetailModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+        <section class="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <header class="flex items-start justify-between border-b border-slate-100 p-5"><div><h2 id="absensiDetailName" class="text-lg font-bold text-slate-800">Detail Relawan</h2><p id="absensiDetailMeta" class="mt-1 text-xs text-slate-500"></p></div><button type="button" onclick="closeAbsensiModal('absensiVolunteerDetailModal')" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></header>
+          <div class="max-h-[calc(90vh-80px)] space-y-4 overflow-y-auto p-5"><label class="flex items-center gap-2 text-xs font-semibold text-slate-600">Akhir periode 14 hari<input id="absensiDetailEndDate" type="date" onchange="renderAbsensiVolunteerDetail()" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"></label><div class="grid grid-cols-2 gap-3"><div class="rounded-xl bg-emerald-50 p-4"><p class="text-[10px] font-bold uppercase text-emerald-700">Hadir</p><strong id="absensiDetailPresentCount" class="mt-1 block text-2xl text-emerald-800">0</strong></div><div class="rounded-xl bg-slate-50 p-4"><p class="text-[10px] font-bold uppercase text-slate-500">Total catatan</p><strong id="absensiDetailTotalCount" class="mt-1 block text-2xl text-slate-800">0</strong></div></div><div id="absensiDetailRecords" class="overflow-x-auto"></div></div>
+        </section>
+      </div>
+      <div id="absensiProofModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm">
+        <section class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
+          <header class="flex items-center justify-between border-b border-slate-100 p-4"><div><h2 class="font-bold text-slate-800">Bukti Absensi</h2><p id="absensiProofMeta" class="mt-1 text-xs text-slate-500"></p></div><button type="button" onclick="closeAbsensiModal('absensiProofModal')" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></header>
+          <div class="space-y-3 p-4"><img id="absensiProofImage" alt="Foto wajah saat absensi" class="mx-auto max-h-[55vh] w-auto rounded-xl bg-slate-100 object-contain"><p id="absensiProofLocation" class="text-xs text-slate-600"></p><div class="flex flex-wrap gap-2"><a id="absensiProofMapLink" target="_blank" rel="noopener" class="inline-flex rounded-lg bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700"><i class="fa-solid fa-map-location-dot mr-2"></i>Buka lokasi di peta</a><a id="absensiProofDriveLink" target="_blank" rel="noopener" class="hidden rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700"><i class="fa-brands fa-google-drive mr-2"></i>Buka foto di Drive</a></div></div>
+        </section>
+      </div>
+      <script>
+        (() => {
+          let attendanceMap;
+          let attendanceMarker;
+          let attendanceRadiusCircle;
+          const status = document.getElementById("absensiKitchenMapStatus");
+          const radiusLabel = document.getElementById("absensiKitchenMapRadius");
+          const mapLink = document.getElementById("absensiKitchenMapLink");
+          const renderAttendanceMap = () => {
+            if (!window.L) {
+              status.textContent = "Peta tidak dapat dimuat. Periksa koneksi internet.";
+              return;
+            }
+            if (!attendanceMap) {
+              attendanceMap = L.map("absensiKitchenMap", { scrollWheelZoom: false }).setView([-2.5, 118], 5);
+              L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+                maxZoom: 19,
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+              }).addTo(attendanceMap);
+            }
+            const settings = window.appState?.kitchenSettings || {};
+            const latitude = Number(settings.kitchenLatitude);
+            const longitude = Number(settings.kitchenLongitude);
+            const radius = Math.min(2000, Math.max(20, Number(window.appState?.attendanceConfig?.radiusMeters || settings.attendanceRadiusMeters) || 100));
+            const radiusInput = document.getElementById("absensiRadiusMeters");
+            if (radiusInput && document.activeElement !== radiusInput) radiusInput.value = String(radius);
+            if (!settings.kitchenLatitude || !settings.kitchenLongitude || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+              attendanceMarker?.remove();
+              attendanceRadiusCircle?.remove();
+              status.textContent = "Koordinat dapur belum diatur. Atur di menu Setting.";
+              radiusLabel.textContent = "";
+              mapLink.classList.add("hidden");
+              attendanceMap.setView([-2.5, 118], 5);
+              setTimeout(() => attendanceMap.invalidateSize(), 0);
+              return;
+            }
+            const point = [latitude, longitude];
+            const kitchenName = settings.kitchenName || "Lokasi dapur SPPG";
+            if (!attendanceMarker) attendanceMarker = L.marker(point).addTo(attendanceMap);
+            else attendanceMarker.setLatLng(point);
+            attendanceMarker.bindPopup(`<strong>${String(kitchenName).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])}</strong>`);
+            if (!attendanceRadiusCircle) attendanceRadiusCircle = L.circle(point, { radius, color: "#0284c7", weight: 2, fillColor: "#38bdf8", fillOpacity: 0.18 }).addTo(attendanceMap);
+            else attendanceRadiusCircle.setLatLng(point).setRadius(radius);
+            status.textContent = `${kitchenName} · ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+            radiusLabel.textContent = `Radius aktif: ${radius.toLocaleString("id-ID")} meter`;
+            mapLink.href = `https://www.google.com/maps?q=${encodeURIComponent(`${latitude},${longitude}`)}`;
+            mapLink.classList.remove("hidden");
+            attendanceMap.fitBounds(attendanceRadiusCircle.getBounds(), { padding: [24, 24], maxZoom: 17 });
+            setTimeout(() => attendanceMap.invalidateSize(), 0);
+          };
+          window.addEventListener("mbg-kitchen-settings-updated", renderAttendanceMap);
+          window.addEventListener("mbg-attendance-config-updated", renderAttendanceMap);
+          window.addEventListener("load", renderAttendanceMap, { once: true });
+          const sections = {
+            relawan: ["Relawan", "Kelola data relawan dan penempatan divisi."],
+            divisi: ["Divisi & Jam Kerja", "Atur nama divisi dan jam kerjanya."],
+            riwayat: ["Riwayat Absensi", "Lihat dan catat kehadiran relawan."],
+            pengaturan: ["Pengaturan Absensi", "Atur radius absensi dan lihat cakupan lokasi dapur."],
+          };
+          const tab = new URLSearchParams(location.search).get("tab") || "relawan";
+          const key = sections[tab] ? tab : "relawan";
+          const [title, description] = sections[key];
+          document.getElementById("pageTitle").textContent = "Absensi Relawan";
+          document.getElementById("pageSubTitle").textContent = title;
+          document.getElementById("absensiSectionTitle").textContent = title;
+          document.getElementById("absensiSectionDescription").textContent = description;
+          document.getElementById("absensiSectionTitle").dataset.tab = key;
+          document.getElementById("absensiSettingsPanel").classList.toggle("hidden", key !== "pengaturan");
+          document.getElementById("absensiDataPanel").classList.toggle("hidden", key === "pengaturan");
+          const active = document.querySelector(`[data-absensi-card="${key}"]`);
+          active?.classList.add("bg-sky-50", "text-sky-700");
+          document.getElementById("absensiAddVolunteerBtn").classList.toggle("hidden", key !== "relawan");
+          document.getElementById("absensiAddDivisionBtn").classList.toggle("hidden", key !== "divisi");
+          document.getElementById("absensiAddRecordBtn").classList.toggle("hidden", key !== "riwayat");
+        })();
+      </script>
+    </div>
+
+    <div
+      id="modalRab"
+      class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
+    >
+      <div class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+        <div class="mb-5 flex items-start justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-800">Download RAB</h2>
+            <p class="mt-1 text-xs text-slate-500">
+              Rancangan anggaran barang dan penerima manfaat
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick="closeRabModal()"
+            class="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-600"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <form onsubmit="downloadRab(event)" class="space-y-4">
+          <div>
+            <label
+              for="rabPeriodType"
+              class="mb-1.5 block text-xs font-semibold text-slate-600"
+              >Periode laporan</label
+            ><select
+              id="rabPeriodType"
+              onchange="updateRabPeriodFields()"
+              class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm"
+            >
+              <option value="daily">Harian</option>
+              <option value="weekly">Mingguan</option>
+              <option value="monthly">Bulanan</option>
+              <option value="yearly">Tahunan</option>
+            </select>
+          </div>
+          <div id="rabDailyFields">
+            <label
+              for="rabDate"
+              class="mb-1.5 block text-xs font-semibold text-slate-600"
+              >Tanggal</label
+            ><input
+              id="rabDate"
+              type="date"
+              class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm"
+            />
+          </div>
+          <div id="rabWeeklyFields" class="hidden grid-cols-2 gap-3">
+            <div>
+              <label
+                for="rabStartDate"
+                class="mb-1.5 block text-xs font-semibold text-slate-600"
+                >Dari tanggal</label
+              ><input
+                id="rabStartDate"
+                type="date"
+                class="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"
+              />
+            </div>
+            <div>
+              <label
+                for="rabEndDate"
+                class="mb-1.5 block text-xs font-semibold text-slate-600"
+                >Sampai tanggal</label
+              ><input
+                id="rabEndDate"
+                type="date"
+                class="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"
+              />
+            </div>
+          </div>
+          <div id="rabMonthlyFields" class="hidden grid-cols-2 gap-3">
+            <div>
+              <label
+                for="rabMonth"
+                class="mb-1.5 block text-xs font-semibold text-slate-600"
+                >Bulan</label
+              ><select
+                id="rabMonth"
+                class="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"
+              >
+                <option value="1">Januari</option>
+                <option value="2">Februari</option>
+                <option value="3">Maret</option>
+                <option value="4">April</option>
+                <option value="5">Mei</option>
+                <option value="6">Juni</option>
+                <option value="7">Juli</option>
+                <option value="8">Agustus</option>
+                <option value="9">September</option>
+                <option value="10">Oktober</option>
+                <option value="11">November</option>
+                <option value="12">Desember</option>
+              </select>
+            </div>
+            <div>
+              <label
+                for="rabMonthYear"
+                class="mb-1.5 block text-xs font-semibold text-slate-600"
+                >Tahun</label
+              ><input
+                id="rabMonthYear"
+                type="number"
+                min="2000"
+                max="2100"
+                class="w-full rounded-xl border border-slate-200 px-3 py-3 text-sm"
+              />
+            </div>
+          </div>
+          <div id="rabYearlyFields" class="hidden">
+            <label
+              for="rabYear"
+              class="mb-1.5 block text-xs font-semibold text-slate-600"
+              >Tahun</label
+            ><input
+              id="rabYear"
+              type="number"
+              min="2000"
+              max="2100"
+              class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm"
+            />
+          </div>
+          <div>
+            <div class="mb-1.5 flex items-center justify-between gap-3">
+              <label
+                for="rabPMSearch"
+                class="text-xs font-semibold text-slate-600"
+                >Pilih penerima manfaat (PM)</label
+              ><button
+                type="button"
+                onclick="toggleAllRabPMs()"
+                class="text-[11px] font-semibold text-violet-700"
+              >
+                Pilih semua
+              </button>
+            </div>
+            <input
+              id="rabPMSearch"
+              type="search"
+              oninput="renderRabPMChoices()"
+              placeholder="Cari nama PM..."
+              class="mb-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs"
+            />
+            <div
+              id="rabPMChoices"
+              class="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2"
+            >
+              <p class="p-3 text-xs text-slate-400">Memuat daftar PM...</p>
+            </div>
+            <p
+              id="rabPMSelectionCount"
+              class="mt-1 text-[10px] text-slate-500"
+            ></p>
+          </div>
+          <p
+            class="rounded-xl bg-sky-50 p-3 text-[11px] leading-relaxed text-sky-800"
+          >
+            Laporan memuat barang pada rentang yang dipilih, daftar PM aktif,
+            total porsi, serta estimasi pagu berdasarkan Rp10.000/porsi besar
+            dan Rp8.000/porsi kecil. Data PM saat ini tidak memiliki riwayat
+            efektif per tanggal; daftar PM menggunakan kondisi aktif saat
+            laporan dibuat.
+          </p>
+          <div class="flex gap-3 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onclick="closeRabModal()"
+              class="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-600"
+            >
+              Batal</button
+            ><button
+              type="submit"
+              class="flex-1 rounded-xl bg-violet-600 px-4 py-3 text-sm font-bold text-white hover:bg-violet-700"
+            >
+              <i class="fa-solid fa-download mr-2"></i>Unduh RAB
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div
+      id="modalBarang"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm hidden animate-fadeIn"
+    >
+      <div
+        class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 relative mx-4"
+      >
+        <div
+          class="flex items-center justify-between border-b border-slate-100 pb-4 mb-4"
+        >
+          <h3 id="modalBarangTitle" class="text-base font-bold text-slate-800">
+            Tambah Barang Baru
+          </h3>
+          <button
+            onclick="closeModalBarang()"
+            class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <form
+          id="formBarang"
+          onsubmit="saveBarang(event)"
+          class="space-y-4 text-xs"
+        >
+          <input type="hidden" id="barangId" />
+
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1"
+              >Pilih Master Barang</label
+            >
+            <select
+              id="inputMasterBarang"
+              required
+              onchange="selectMasterBarangForEntry(this.value)"
+              class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+            >
+              <option value="">Memuat master barang...</option>
+            </select>
+            <a
+              href="./master-barang.html"
+              target="_blank"
+              rel="noopener"
+              class="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 hover:text-sky-900"
+              ><i class="fa-solid fa-list-check"></i>Kelola Master Barang</a
+            >
+            <input type="hidden" id="inputNamaBarang" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1"
+                >Tanggal</label
+              >
+              <input
+                type="date"
+                id="inputTanggalBarang"
+                required
+                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+              />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1"
+                >Tipe Bahan</label
+              >
+              <select
+                id="inputTipeBarang"
+                required
+                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+              >
+                <option value="Utama">Utama</option>
+                <option value="Tambahan">Tambahan</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1"
+                >Harga Satuan (IDR)</label
+              >
+              <input
+                type="text"
+                inputmode="numeric"
+                id="inputHargaBarang"
+                required
+                placeholder="15000"
+                oninput="formatHargaBarang(this)"
+                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+              />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1"
+                >Satuan</label
+              >
+              <input
+                type="text"
+                id="inputSatuanBarang"
+                required
+                placeholder="kg, liter, dus"
+                readonly
+                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1"
+              >Jumlah Kebutuhan</label
+            >
+            <input
+              type="number"
+              id="inputKebutuhanBarang"
+              required
+              placeholder="100"
+              class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+            />
+          </div>
+
+          <div
+            class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100"
+          >
+            <button
+              type="button"
+              onclick="closeModalBarang()"
+              class="px-4 py-2.5 text-slate-600 hover:bg-slate-100 rounded-xl font-medium"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              class="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-xl shadow-md transition-all"
+            >
+              Simpan Data
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div
+      id="modalDetailBarang"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm hidden animate-fadeIn"
+    >
+      <div
+        class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 relative mx-4 overflow-hidden"
+      >
+        <button
+          onclick="closeDetailBarang()"
+          class="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-slate-900/40 hover:bg-slate-900/60 text-white flex items-center justify-center backdrop-blur-md transition-colors"
+        >
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+
+        <div
+          class="-mx-6 -mt-6 mb-5 h-56 bg-slate-100 relative overflow-hidden"
+        >
+          <img
+            id="detailFoto"
+            src=""
+            alt="Foto Barang"
+            class="w-full h-full object-cover"
+          />
+          <div
+            class="absolute inset-0 bg-gradient-to-t from-slate-900/80 via-transparent to-transparent flex items-end p-6"
+          >
+            <div>
+              <span
+                id="detailTipeBadge"
+                class="px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider text-white bg-sky-600"
+                >--</span
+              >
+              <h3 id="detailNama" class="text-xl font-bold text-white mt-1">
+                --
+              </h3>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-4 text-xs text-slate-600">
+          <div
+            class="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100"
+          >
+            <div>
+              <p class="text-slate-400 font-semibold uppercase text-[10px]">
+                Harga Satuan
+              </p>
+              <p
+                id="detailHarga"
+                class="text-sm font-bold text-slate-800 mt-0.5"
+              >
+                Rp 0
+              </p>
+            </div>
+            <div>
+              <p class="text-slate-400 font-semibold uppercase text-[10px]">
+                Tanggal Logistik
+              </p>
+              <p
+                id="detailTanggal"
+                class="text-sm font-bold text-slate-800 mt-0.5"
+              >
+                --
+              </p>
+            </div>
+            <div>
+              <p class="text-slate-400 font-semibold uppercase text-[10px]">
+                Target Kebutuhan
+              </p>
+              <p
+                id="detailKebutuhan"
+                class="text-sm font-bold text-slate-800 mt-0.5"
+              >
+                0
+              </p>
+            </div>
+            <div>
+              <p class="text-slate-400 font-semibold uppercase text-[10px]">
+                Satuan
+              </p>
+              <p
+                id="detailSatuan"
+                class="text-sm font-bold text-slate-800 mt-0.5"
+              >
+                -
+              </p>
+            </div>
+            <div>
+              <p class="text-slate-400 font-semibold uppercase text-[10px]">
+                Realisasi Datang
+              </p>
+              <p
+                id="detailDatang"
+                class="text-sm font-bold text-slate-800 mt-0.5"
+              >
+                0
+              </p>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-100 pt-3">
+            <p class="font-bold text-slate-700 mb-2">
+              Status Persetujuan Verification
+            </p>
+            <div class="grid grid-cols-2 gap-3">
+              <div
+                class="p-3 rounded-xl border border-slate-200 flex items-center justify-between"
+              >
+                <span class="font-medium text-slate-600">Status Admin:</span>
+                <span id="detailStatusAdmin" class="font-bold">--</span>
+                <button
+                  id="approveAdminBtn"
+                  onclick="
+                    approveBarang(
+                      window.appState.selectedBarangId,
+                      'statusAdmin',
+                    )
+                  "
+                  class="ml-2 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg"
+                >
+                  Approve
+                </button>
+              </div>
+              <div
+                class="p-3 rounded-xl border border-slate-200 flex items-center justify-between"
+              >
+                <span class="font-medium text-slate-600"
+                  >Status Pengelola:</span
+                >
+                <span id="detailStatusSuperAdmin" class="font-bold">--</span>
+                <button
+                  id="approveSuperAdminBtn"
+                  onclick="
+                    approveBarang(
+                      window.appState.selectedBarangId,
+                      'statusSuperAdmin',
+                    )
+                  "
+                  class="ml-2 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg"
+                >
+                  Approve
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-6 pt-4 border-t border-slate-100 flex justify-end">
+          <button
+            onclick="closeDetailBarang()"
+            class="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs rounded-xl transition-all"
+          >
+            Tutup
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="modalConfirmDelete"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm hidden animate-fadeIn"
+    >
+      <div
+        class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 text-center mx-4"
+      >
+        <div
+          class="w-14 h-14 bg-red-100 text-red-600 rounded-full flex items-center justify-center text-2xl mx-auto mb-4"
+        >
+          <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+        <h3 class="text-base font-bold text-slate-800 mb-1">
+          Konfirmasi Penghapusan
+        </h3>
+        <p id="deleteConfirmText" class="text-xs text-slate-500 mb-6">
+          Apakah Anda yakin ingin menghapus data ini secara permanen?
+        </p>
+
+        <div class="flex items-center justify-center gap-3">
+          <button
+            onclick="closeConfirmDelete()"
+            class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-all w-1/2"
+          >
+            Batal
+          </button>
+          <button
+            id="deleteConfirmBtn"
+            onclick="executePendingDelete()"
+            class="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-xl shadow-md transition-all w-1/2"
+          >
+            Ya, Hapus
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="toastContainer"
+      class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
+    ></div>
+
+    <script type="module" src="./app.js?v=221"></script>
+  </body>
+</html>
+
+
+
+
+
+
+
+
+
+

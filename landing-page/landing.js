@@ -136,7 +136,7 @@ function renderCustomerSites(snapshot) {
         link.href = url.href;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
-        link.textContent = "Kunjungi website â†—";
+        link.textContent = "Kunjungi website →";
         const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         arrow.setAttribute("viewBox", "0 0 20 20");
         arrow.setAttribute("aria-hidden", "true");
@@ -185,7 +185,7 @@ function resetDomainCheck() {
   checkedDomain = "";
   domainIsAvailable = false;
   signupButton.disabled = true;
-  setDomainStatus("idle", "BELUM DICEK", "Masukkan nama domain, lalu tekan â€œCek namaâ€.");
+  setDomainStatus("idle", "BELUM DICEK", "Masukkan nama domain, lalu tekan “Cek nama”.");
 }
 
 async function checkDomain() {
@@ -193,7 +193,7 @@ async function checkDomain() {
   domainNameInput.value = label;
   resetDomainCheck();
   if (!validDomainLabel(label)) {
-    setDomainStatus("error", "FORMAT BELUM SESUAI", "Gunakan 3â€“63 karakter: huruf kecil, angka, atau tanda hubung di tengah.");
+    setDomainStatus("error", "FORMAT BELUM SESUAI", "Gunakan 3–63 karakter: huruf kecil, angka, atau tanda hubung di tengah.");
     return false;
   }
   checkDomainButton.disabled = true;

@@ -57,16 +57,20 @@ if (form && searchInput && searchButton && statusMessage && results) {
 
   function getIngredients(recipe) {
     const sourceIngredients = recipe.ingredients ?? recipe.Ingredients ?? recipe.ingredient ?? recipe.bahan ?? recipe.bahan_bahan ?? recipe.komposisi ?? [];
-    return Array.isArray(sourceIngredients)
-      ? sourceIngredients.map((item) => {
-          if (typeof item === "string") return item;
-          const name = String(item?.name || item?.ingredient || item?.bahan || item?.nama_bahan || "").trim();
-          const quantity = String(item?.quantity || item?.measure || item?.jumlah || item?.takaran || item?.ukuran || "").trim();
-          return [quantity, name].filter(Boolean).join(" ");
-        }).filter(Boolean)
-      : typeof sourceIngredients === "string"
-        ? sourceIngredients.split(/[,;\n]/).map((item) => item.trim()).filter(Boolean)
-        : [];
+    const normalizeIngredient = (item) => {
+      if (typeof item === "string") return item.trim();
+      const name = String(item?.name || item?.ingredient || item?.bahan || item?.nama_bahan || "").trim();
+      const quantity = String(item?.quantity || item?.measure || item?.jumlah || item?.takaran || item?.ukuran || "").trim();
+      return [quantity, name].filter(Boolean).join(" ");
+    };
+    if (Array.isArray(sourceIngredients))
+      return sourceIngredients.flatMap((item) => {
+        const value = normalizeIngredient(item);
+        return value.split(/\s*--\s*|\s*\n+\s*|\s*[,;]\s*(?=(?:\d+(?:[.,/]\d+)?\s*(?:kg|gr|g|ml|l|sdm|sdt|butir|buah|siung|batang|lembar|ikat|ekor|bungkus|sachet|liter|gelas)\b))/i).map((part) => part.trim()).filter(Boolean);
+      });
+    return typeof sourceIngredients === "string"
+      ? sourceIngredients.split(/\s*--\s*|\r?\n+|\s*;\s*/).map((item) => item.trim()).filter(Boolean)
+      : [];
   }
 
   function closeRecipeModal() {
@@ -114,11 +118,11 @@ if (form && searchInput && searchButton && statusMessage && results) {
       ingredients.forEach((ingredient) => {
         const item = makeElement(
           "li",
-          "flex items-start gap-2 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700",
+          "flex min-w-0 items-start gap-2.5 rounded-xl border border-slate-100 bg-white px-3 py-2.5 text-sm leading-5 text-slate-700 shadow-sm",
         );
         item.append(
-          makeElement("i", "fa-solid fa-check mt-1 text-xs text-emerald-600"),
-          makeElement("span", "", ingredient),
+          makeElement("i", "fa-solid fa-check mt-1 text-[11px] text-emerald-600"),
+          makeElement("span", "min-w-0 break-words", ingredient),
         );
         ingredientList.append(item);
       });

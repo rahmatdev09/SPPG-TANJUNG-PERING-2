@@ -37,7 +37,7 @@
           >
             <i class="fa-solid fa-utensils text-lg"></i>
           </div>
-          <div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <h1
               class="font-bold text-white tracking-wide text-base leading-tight"
             >
@@ -427,28 +427,17 @@
           </div>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label for="sppRecipient" class="mb-1 block font-semibold"
-                >Penerima surat</label
-              ><input
-                id="sppRecipient"
-                required
-                maxlength="180"
-                placeholder="Ketua Yayasan"
-                class="w-full rounded-xl border border-slate-200 px-3 py-3"
-              />
-            </div>
-            <div>
-              <label for="sppRecipientAddress" class="mb-1 block font-semibold"
-                >Alamat penerima</label
-              ><input
-                id="sppRecipientAddress"
-                maxlength="300"
-                placeholder="Di Tempat"
-                class="w-full rounded-xl border border-slate-200 px-3 py-3"
-              />
-            </div>
+            <label for="sppRecipient" class="mb-1 block font-semibold"
+              >Penerima surat</label
+            ><input
+              id="sppRecipient"
+              required
+              maxlength="180"
+              placeholder="Ketua Yayasan"
+              class="w-full rounded-xl border border-slate-200 px-3 py-3"
+            />
           </div>
-          <div class="max-w-sm">
+          <div>
             <label for="sppItemCategory" class="mb-1 block font-semibold"
               >Kategori barang</label
             ><select
@@ -460,30 +449,11 @@
               <option value="operasional">Operasional</option>
             </select>
           </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label for="sppCategory" class="mb-1 block font-semibold"
-                >Kategori / perihal</label
-              ><input
-                id="sppCategory"
-                required
-                maxlength="180"
-                placeholder="Permintaan Pembayaran Dana Belanja (Kategori)"
-                class="w-full rounded-xl border border-slate-200 px-3 py-3"
-              />
-            </div>
-            <div>
-              <label for="sppPurpose" class="mb-1 block font-semibold"
-                >Keterangan kegiatan</label
-              ><input
-                id="sppPurpose"
-                required
-                maxlength="500"
-                placeholder="Belanja bahan baku untuk kegiatan MBG"
-                class="w-full rounded-xl border border-slate-200 px-3 py-3"
-              />
-            </div>
           </div>
+          <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+            <input id="sppUseHeadStamp" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500" />
+            <span><span class="block font-semibold text-slate-700">Gunakan cap Kepala SPPG</span><span class="mt-0.5 block text-[10px] text-slate-500">Cap dari halaman Setting akan diletakkan di dekat tanda tangan Kepala SPPG.</span></span>
+          </label>
           <div class="rounded-xl border border-slate-200">
             <div class="border-b border-slate-200 bg-slate-50 p-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -736,6 +706,11 @@
             </p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
+            <div class="flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1.5" aria-label="Kontrol zoom pratinjau">
+              <button type="button" onclick="adjustSppPreviewZoom(-0.1)" class="flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white" title="Perkecil pratinjau" aria-label="Perkecil pratinjau"><i class="fa-solid fa-minus"></i></button>
+              <button type="button" onclick="resetSppPreviewZoom()" id="sppPreviewZoomLabel" class="min-w-12 rounded-md px-1 py-1 text-[10px] font-bold text-slate-600 hover:bg-white" title="Kembalikan zoom ke 100%">100%</button>
+              <button type="button" onclick="adjustSppPreviewZoom(0.1)" class="flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-white" title="Perbesar pratinjau" aria-label="Perbesar pratinjau"><i class="fa-solid fa-plus"></i></button>
+            </div>
             <label
               id="bastPreviewDateControl"
               class="hidden items-center gap-2 text-xs text-slate-600"
@@ -749,6 +724,15 @@
                 class="w-36 rounded-lg border border-slate-200 px-2 py-2 text-xs"
               />
             </label>
+            <button
+              id="sppSaveSignatureLayoutBtn"
+              type="button"
+              onclick="saveSppPreviewSignatureLayout()"
+              disabled
+              class="cursor-not-allowed rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white opacity-50"
+            >
+              <i class="fa-solid fa-check mr-1"></i>Tata letak tersimpan
+            </button>
             <button
               type="button"
               onclick="printSppPreview()"
@@ -776,7 +760,7 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js?v=99"></script>
+    <script type="module" src="./app.js?v=221"></script>
     <script>
       window.addEventListener("DOMContentLoaded", () => {
         document.getElementById("previewActivePmBastBtn")?.addEventListener("click", () => {
@@ -797,3 +781,12 @@
     </script>
   </body>
 </html>
+
+
+
+
+
+
+
+
+
