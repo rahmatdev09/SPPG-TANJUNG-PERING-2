@@ -1,4 +1,4 @@
-import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+﻿import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import {
   getFirestore,
   collection,
@@ -8,6 +8,9 @@ import {
   deleteDoc,
   deleteField,
   getDoc,
+  getDocs,
+  query,
+  where,
   writeBatch,
   runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
@@ -2286,6 +2289,7 @@ function setupFirestoreListeners() {
       renderPMHistory();
       renderPMCards();
       renderMenuPMSummary();
+      updateDashboardProcurementSummary();
       window.updatePurchaseOrderPMValues?.();
     },
     (error) => {
@@ -2298,6 +2302,7 @@ function setupFirestoreListeners() {
           : "Rekap PM gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
       renderPMHistory(error);
       renderMenuPMSummary();
+      updateDashboardProcurementSummary();
       window.updatePurchaseOrderPMValues?.();
     },
   );
@@ -2783,7 +2788,7 @@ function updateDashboardMetrics() {
   const totalPorsiSampel = activePMs
     .reduce((total, pm) => total + getPorsiSampelPM(pm), 0);
   document.getElementById("statTotalPM").innerText =
-    totalPenerimaManfaat.toLocaleString("id-ID");
+    (totalPenerimaManfaat + totalPorsiSampel).toLocaleString("id-ID");
   document.getElementById("statInsentifMitra").innerText =
     `Insentif Mitra: Rp ${((totalPenerimaManfaat + totalPorsiSampel) * 2000).toLocaleString("id-ID")}`;
   document.getElementById("statTotalDokumen").innerText =
@@ -2856,12 +2861,29 @@ function updateDashboardProcurementSummary() {
   }, { purchase: 0, budget: 0 });
   const raw = totals(window.appState.barang || []);
   const operational = totals(window.appState.barangOperasional || []);
+  const pmBudget = (window.appState.pmDailyHistory || []).reduce((sum, record) => {
+    const date = String(record.date || record.id || "").slice(0, 10);
+    return date >= effectiveStart && date <= effectiveEnd
+      ? sum + Number(record.totalPagu || 0)
+      : sum;
+  }, 0);
+  const pmOperationalBudget = (window.appState.pmDailyHistory || []).reduce((sum, record) => {
+    const date = String(record.date || record.id || "").slice(0, 10);
+    if (date < effectiveStart || date > effectiveEnd) return sum;
+    const sampleCount = Number(record.totalSampel ?? (record.pmDetails || []).reduce(
+      (sampleSum, item) => sampleSum + Number(item.jumlahSampel || 0), 0,
+    ));
+    const recipientCount = Number(record.totalPenerima || 0) + sampleCount;
+    return sum + Number(record.totalPaguOperasional ?? recipientCount * 3000);
+  }, 0);
   const rupiah = (value) => `Rp ${Math.round(value).toLocaleString("id-ID")}`;
   const values = {
     dashboardPurchaseRaw: raw.purchase,
-    dashboardBudgetRaw: raw.budget,
+    dashboardBudgetRaw: pmBudget,
     dashboardPurchaseOperational: operational.purchase,
-    dashboardBudgetOperational: operational.budget,
+    dashboardBudgetOperational: pmOperationalBudget,
+    dashboardRemainingRaw: pmBudget - raw.purchase,
+    dashboardRemainingOperational: pmOperationalBudget - operational.purchase,
   };
   Object.entries(values).forEach(([id, value]) => {
     const element = document.getElementById(id);
@@ -9289,6 +9311,7 @@ function renderMenuTable() {
   }
 
   const readOnly = window.appState.access?.role === USER_ROLES.ACCOUNTANT;
+  const canViewOrganoleptic = isAdminRole() || window.appState.access?.role === USER_ROLES.NUTRITIONIST;
   document.querySelector('button[onclick="openPurchaseOrderModal()"]')?.classList.toggle("hidden", readOnly);
   const query = (search?.value || "").trim().toLocaleLowerCase("id-ID");
   const menus = [...window.appState.menus]
@@ -9375,6 +9398,7 @@ function renderMenuTable() {
       <td class="px-2 py-4 text-right whitespace-nowrap">
         <button type="button" onclick="shareMenuPurchaseOrderWhatsApp('${escapeHtml(menu.id)}')" class="rounded-lg p-2 text-green-600 hover:bg-green-50" title="Bagikan PO ke WhatsApp" aria-label="Bagikan PO ${escapeHtml(menu.namaMenu || "")} ke WhatsApp"><i class="fa-brands fa-whatsapp"></i></button>
         <button type="button" onclick="openMenuSharePreview('${escapeHtml(menu.id)}')" class="rounded-lg p-2 text-violet-600 hover:bg-violet-50" title="Pratinjau dan bagikan menu" aria-label="Pratinjau dan bagikan menu ${escapeHtml(menu.namaMenu || "")}"><i class="fa-solid fa-share-nodes"></i></button>
+        ${canViewOrganoleptic ? `<button type="button" onclick="viewMenuOrganoleptic(decodeURIComponent('${encodeURIComponent(String(menu.tanggal || ""))}'), decodeURIComponent('${encodeURIComponent(String(menu.namaMenu || "Menu"))}'), this)" class="rounded-lg p-2 text-emerald-700 hover:bg-emerald-50" title="Lihat uji organoleptik seluruh sekolah" aria-label="Lihat uji organoleptik ${escapeHtml(menu.namaMenu || "")}"><i class="fa-solid fa-clipboard-list"></i></button>` : ""}
         ${readOnly ? "" : `
         <button type="button" onclick="editMenu('${escapeHtml(menu.id)}')" class="p-2 text-sky-600 hover:bg-sky-50 rounded-lg" title="Edit menu"><i class="fa-solid fa-pen-to-square"></i></button>
         <button type="button" onclick="deleteMenu('${escapeHtml(menu.id)}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg" title="Hapus menu"><i class="fa-solid fa-trash-can"></i></button>`}
@@ -9385,6 +9409,50 @@ function renderMenuTable() {
     .join("");
   renderMenuPagination(menus.length);
 }
+
+window.viewMenuOrganoleptic = async function (date, menuName, button) {
+  const role = window.appState.access?.role;
+  if (!isAdminRole(role) && role !== USER_ROLES.NUTRITIONIST) {
+    return showToast("Akses rekap uji organoleptik hanya untuk Ahli Gizi dan Admin", "error");
+  }
+  const modal = document.getElementById("menuOrganolepticModal");
+  const body = document.getElementById("menuOrganolepticBody");
+  if (!modal || !body || !date) return;
+  document.getElementById("menuOrganolepticTitle").textContent = `Uji organoleptik · ${menuName}`;
+  document.getElementById("menuOrganolepticDate").textContent = formatDateID(date);
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  body.innerHTML = '<p class="py-8 text-center text-sm text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat hasil dari seluruh sekolah...</p>';
+  if (button) button.disabled = true;
+  try {
+    const snapshot = await getDocs(query(collection(db, "school_meal_receipts"), where("date", "==", date)));
+    const reports = snapshot.docs.map((item) => item.data()).sort((a, b) => String(a.schoolName || "").localeCompare(String(b.schoolName || ""), "id"));
+    body.innerHTML = reports.length ? reports.map((report) => {
+      const sensory = report.sensory || {};
+      const sensoryChecks = ["aroma", "rasa", "tampilan"].map((key) => {
+        const status = sensory[key];
+        const isUnfit = status === "tidak_layak";
+        return `<div class="flex items-center justify-between rounded-lg ${isUnfit ? "bg-rose-50 text-rose-800" : "bg-emerald-50 text-emerald-800"} px-3 py-2 text-xs"><span class="font-semibold capitalize">${key}</span><span class="font-bold">${status === "layak" ? "Layak" : isUnfit ? "Tidak layak" : "Belum dinilai"}</span></div>`;
+      }).join("");
+      const unfitComponents = Object.entries(report.organoleptic || {}).filter(([, item]) => item.status === "tidak_layak").map(([key, item]) =>
+        `<article class="rounded-lg border border-rose-100 bg-rose-50/60 p-3"><p class="text-xs font-bold text-rose-800"><i class="fa-solid fa-triangle-exclamation mr-1"></i>${escapeHtml(item.label || key)}</p><p class="mt-1 text-xs leading-5 text-slate-700">${escapeHtml(item.note || "Catatan tidak diisi")}</p></article>`
+      ).join("");
+      const consumable = report.consumptionStatus === "layak";
+      return `<article class="rounded-2xl border border-slate-200 bg-white p-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(report.schoolName || "Sekolah")}</h3><p class="mt-1 text-[11px] text-slate-500">Waktu pengiriman: ${escapeHtml(report.deliveryTimingLabel || report.deliveryTiming || "Belum diisi")}</p><p class="mt-1 text-[10px] text-slate-400">Menu: ${escapeHtml(report.menuName || menuName)}</p></div><span class="rounded-full ${consumable ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"} px-2.5 py-1 text-[10px] font-bold">${consumable ? "Layak dikonsumsi" : "Tidak layak dikonsumsi"}</span></div><div class="mt-3 grid gap-2 sm:grid-cols-3">${sensoryChecks}</div><div class="mt-3"><h4 class="mb-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">Makanan tidak layak dan catatan</h4><div class="space-y-2">${unfitComponents || '<p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">Tidak ada makanan yang ditandai tidak layak.</p>'}</div></div></article>`;
+    }).join("") : '<div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center"><i class="fa-regular fa-clipboard text-2xl text-slate-300"></i><p class="mt-2 text-sm font-bold text-slate-700">Belum ada hasil uji</p><p class="mt-1 text-xs text-slate-500">Belum ada sekolah yang mengirim konfirmasi untuk tanggal menu ini.</p></div>';
+  } catch (error) {
+    console.error("Gagal memuat hasil uji organoleptik:", error);
+    body.innerHTML = '<p class="rounded-xl bg-rose-50 p-4 text-xs font-semibold text-rose-700">Hasil tidak dapat dimuat. Periksa koneksi dan aturan Firestore.</p>';
+  } finally {
+    if (button) button.disabled = false;
+  }
+};
+
+window.closeMenuOrganoleptic = function () {
+  const modal = document.getElementById("menuOrganolepticModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+};
 
 function renderMenuPagination(total) {
   const container = document.getElementById("menuPagination");
@@ -13173,6 +13241,7 @@ async function persistDailyPMSnapshot(date, pms = window.appState.pms) {
   window.appState.pmDailyHistoryLoaded = true;
   renderPMHistory();
   renderPMCards();
+  updateDashboardProcurementSummary();
   return record;
 }
 

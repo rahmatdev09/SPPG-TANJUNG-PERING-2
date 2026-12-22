@@ -1,4 +1,4 @@
-const CACHE_NAME = "mbg-pwa-v226-pic-period-incentive-cards";
+const CACHE_NAME = "mbg-pwa-v234-pic-receipt-label-fix";
 const APP_SHELL = [
   "./",
   "./index.html",
