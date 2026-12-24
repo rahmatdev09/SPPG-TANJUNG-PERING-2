@@ -1,4 +1,4 @@
-const CACHE_NAME = "mbg-pwa-v234-pic-receipt-label-fix";
+﻿const CACHE_NAME = "mbg-pwa-v235-attendance-pwa-id";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -6,7 +6,7 @@ const APP_SHELL = [
   "./pic-sekolah.html",
   "./pic-sekolah.webmanifest",
   "./admin-pwa.webmanifest?v=3",
-  "./absensi-relawan.webmanifest?v=2",
+  "./absensi-relawan.webmanifest?v=3",
   "./barang.html",
   "./barang.html?jenis=operasional",
   "./master-barang.html",

@@ -1,10 +1,10 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0284c7" />
-    <link rel="manifest" href="./absensi-relawan.webmanifest?v=2" />
+    <link rel="manifest" href="./absensi-relawan.webmanifest?v=3" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Absensi Relawan" />
     <title>Login Absensi Relawan</title>
@@ -29,6 +29,7 @@
             <button id="loginButton" class="w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-right-to-bracket mr-2"></i>Masuk Absensi</button>
           </form>
         </div>
+        <div class="px-6 pt-4 sm:px-8"><button id="installAttendanceAppBtn" type="button" class="hidden w-full items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-bold text-sky-800 shadow-sm transition hover:bg-sky-100"><i class="fa-solid fa-download"></i>Instal aplikasi Absensi</button></div>
         <div id="attendancePanel" class="hidden pb-24">
           <div id="volunteerPageContent" class="p-6 sm:p-8"></div>
           <nav class="fixed inset-x-0 bottom-0 z-30 mx-auto grid w-full max-w-3xl grid-cols-4 border-t border-slate-200 bg-white/95 px-2 py-2 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] backdrop-blur" aria-label="Navigasi relawan">
@@ -45,6 +46,17 @@
       <section class="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
         <header class="border-b border-slate-100 p-4"><div class="flex items-start justify-between gap-3"><div><h2 id="faceCaptureHeading" class="font-bold text-slate-800">Foto wajah untuk absensi</h2></div><button id="closeFaceCaptureBtn" type="button" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100" aria-label="Tutup kamera"><i class="fa-solid fa-xmark"></i></button></div><p id="faceCaptureLocationHint" class="mt-2 rounded-lg bg-sky-50 p-2.5 text-[11px] leading-5 text-sky-800"></p></header>
         <div class="p-4"><div class="overflow-hidden rounded-xl bg-slate-900"><video id="faceCameraVideo" class="aspect-[3/4] max-h-[55vh] w-full object-cover" autoplay playsinline muted></video><img id="faceCapturePreview" alt="Pratinjau foto wajah" class="hidden aspect-[3/4] max-h-[55vh] w-full bg-slate-100 object-contain"></div><p id="faceCaptureError" class="mt-3 hidden rounded-lg bg-rose-50 p-3 text-xs text-rose-700"></p><div class="mt-4 flex gap-2"><button id="captureFaceBtn" type="button" class="flex-1 rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white"><i class="fa-solid fa-camera mr-2"></i>Ambil foto</button><button id="retakeFaceBtn" type="button" class="hidden flex-1 rounded-xl bg-slate-100 px-4 py-3 text-sm font-bold text-slate-700">Ambil ulang</button><button id="submitFaceCheckinBtn" type="button" class="hidden flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white"><i class="fa-solid fa-check mr-1"></i>Kirim absensi</button></div></div>
+      </section>
+    </div>
+    <div id="attendanceInstallModal" class="fixed inset-0 z-[100] hidden items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="attendanceInstallTitle">
+      <section class="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-2xl">
+        <div id="attendanceInstallAccent" class="h-1.5 bg-gradient-to-r from-sky-400 via-blue-500 to-indigo-500"></div>
+        <div class="p-6 text-center">
+          <div id="attendanceInstallIcon" class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 text-sky-700"><i class="fa-solid fa-spinner fa-spin text-2xl"></i></div>
+          <h2 id="attendanceInstallTitle" class="text-lg font-bold text-slate-900">Menginstal aplikasi</h2>
+          <p id="attendanceInstallMessage" class="mt-2 text-sm leading-6 text-slate-600">Sedang menyiapkan aplikasi Absensi Relawan.</p>
+          <button id="attendanceInstallCloseBtn" type="button" class="mt-5 hidden w-full rounded-xl bg-sky-700 px-4 py-3 text-sm font-bold text-white">Mengerti</button>
+        </div>
       </section>
     </div>
       <script type="module">
@@ -643,6 +655,85 @@
         };
         renderVolunteerPage();
       }
+      let deferredAttendanceInstallPrompt = null;
+      let attendanceInstallPromptInFlight = false;
+      const attendanceInstallButton = $("installAttendanceAppBtn");
+      const attendanceInstallModal = $("attendanceInstallModal");
+      const attendanceInstalledKey = "mbgAbsensiRelawanPwaInstalledV2";
+      const markAttendanceAppInstalled = () => {
+        try { localStorage.setItem(attendanceInstalledKey, "true"); } catch {}
+        if (!attendanceInstallButton) return;
+        attendanceInstallButton.disabled = true;
+        attendanceInstallButton.classList.remove("hover:bg-sky-100", "text-sky-800", "border-sky-200", "bg-sky-50");
+        attendanceInstallButton.classList.add("cursor-default", "border-emerald-200", "bg-emerald-50", "text-emerald-700");
+        attendanceInstallButton.innerHTML = '<i class="fa-solid fa-circle-check"></i>Terinstal';
+      };
+      const showAttendanceInstallModal = (mode, message = "") => {
+        const icon = $("attendanceInstallIcon");
+        const close = $("attendanceInstallCloseBtn");
+        attendanceInstallModal.classList.remove("hidden");
+        if (mode === "progress") {
+          $("attendanceInstallTitle").textContent = "Menginstal aplikasi";
+          $("attendanceInstallMessage").textContent = "Sedang menyiapkan aplikasi Absensi Relawan. Mohon tunggu sebentar.";
+          icon.className = "mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 text-sky-700";
+          icon.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-2xl"></i>';
+          close.classList.add("hidden");
+        } else {
+          const success = mode === "success";
+          $("attendanceInstallTitle").textContent = success ? "Aplikasi berhasil diinstal" : mode === "help" ? "Tambahkan aplikasi ke perangkat" : "Instalasi belum selesai";
+          $("attendanceInstallMessage").textContent = message || (success ? "Absensi Relawan sudah siap digunakan dari layar utama perangkat." : "Pilih Tambahkan ke Layar Utama dari menu browser untuk memasang aplikasi.");
+          icon.className = `mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl ${success ? "bg-emerald-50 text-emerald-600" : "bg-sky-50 text-sky-700"}`;
+          icon.innerHTML = success ? '<i class="fa-solid fa-circle-check text-3xl"></i>' : '<i class="fa-solid fa-mobile-screen-button text-2xl"></i>';
+          close.classList.remove("hidden");
+        }
+      };
+      let attendanceMarkedInstalled = false;
+      try { attendanceMarkedInstalled = localStorage.getItem(attendanceInstalledKey) === "true"; } catch {}
+      if (attendanceMarkedInstalled) {
+        markAttendanceAppInstalled();
+        attendanceInstallButton?.classList.remove("hidden");
+        attendanceInstallButton?.classList.add("inline-flex");
+      } else {
+        attendanceInstallButton?.classList.remove("hidden");
+        attendanceInstallButton?.classList.add("inline-flex");
+      }
+      window.addEventListener("beforeinstallprompt", (event) => {
+        event.preventDefault();
+        deferredAttendanceInstallPrompt = event;
+        attendanceInstallButton?.classList.remove("hidden");
+        attendanceInstallButton?.classList.add("inline-flex");
+      });
+      window.addEventListener("appinstalled", () => {
+        deferredAttendanceInstallPrompt = null;
+        if (!attendanceInstallPromptInFlight) return;
+        markAttendanceAppInstalled();
+        showAttendanceInstallModal("success");
+      });
+      attendanceInstallButton?.addEventListener("click", async () => {
+        if (!deferredAttendanceInstallPrompt) {
+          showAttendanceInstallModal("help");
+          return;
+        }
+        const promptEvent = deferredAttendanceInstallPrompt;
+        deferredAttendanceInstallPrompt = null;
+        showAttendanceInstallModal("progress");
+        try {
+          await promptEvent.prompt();
+          const choice = await promptEvent.userChoice;
+          attendanceInstallPromptInFlight = false;
+          if (choice?.outcome === "accepted") {
+            markAttendanceAppInstalled();
+            showAttendanceInstallModal("success");
+          } else {
+            attendanceInstallModal.classList.add("hidden");
+          }
+        } catch (error) {
+          console.error("Instalasi aplikasi Absensi gagal:", error);
+          showAttendanceInstallModal("error", "Browser tidak dapat menyelesaikan instalasi. Silakan coba lagi atau gunakan menu browser.");
+        }
+      });
+      $("attendanceInstallCloseBtn").addEventListener("click", () => attendanceInstallModal.classList.add("hidden"));
+      attendanceInstallModal.addEventListener("click", (event) => { if (event.target === attendanceInstallModal && !$("attendanceInstallCloseBtn").classList.contains("hidden")) attendanceInstallModal.classList.add("hidden"); });
       $("loginForm").addEventListener("submit", async (event) => {
         event.preventDefault();
         const button = $("loginButton");

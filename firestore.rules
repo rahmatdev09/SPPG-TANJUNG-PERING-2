@@ -185,7 +185,8 @@ service cloud.firestore {
           && (resource.data.driver == get(/databases/$(database)/documents/attendance_volunteers/$(request.auth.token.email)).data.name
             || resource.data.driverEmail == request.auth.token.email
             || resource.data.driverId == request.auth.token.email))
-        || (signedIn() && resource.data.picEmail == request.auth.token.email);
+        || (signedIn() && (resource.data.picEmail == request.auth.token.email
+          || (resource.data.picEmails is list && request.auth.token.email in resource.data.picEmails)));
       allow write: if isOperationalAdmin();
     }
 
@@ -205,7 +206,8 @@ service cloud.firestore {
 
     match /pm_school_daily/{recordId} {
       allow read: if hasPremiumAppAccess()
-        || (isSchoolPic() && resource.data.picEmail == request.auth.token.email);
+        || (isSchoolPic() && (resource.data.picEmail == request.auth.token.email
+          || (resource.data.picEmails is list && request.auth.token.email in resource.data.picEmails)));
       allow create, update: if isOperationalAdmin()
         && request.resource.data.date is string
         && request.resource.data.pmId is string
@@ -226,7 +228,9 @@ service cloud.firestore {
           && request.resource.data.picEmail == request.auth.token.email
           && request.resource.data.picUid == request.auth.uid
           && request.resource.data.pmId is string
-          && get(/databases/$(database)/documents/pms/$(request.resource.data.pmId)).data.picEmail == request.auth.token.email
+          && (get(/databases/$(database)/documents/pms/$(request.resource.data.pmId)).data.picEmail == request.auth.token.email
+            || (get(/databases/$(database)/documents/pms/$(request.resource.data.pmId)).data.picEmails is list
+              && request.auth.token.email in get(/databases/$(database)/documents/pms/$(request.resource.data.pmId)).data.picEmails))
           && request.resource.data.date is string
           && request.resource.data.deliveryTiming in ['tepat_waktu', 'lebih_awal', 'terlambat']
           && request.resource.data.organoleptic is map

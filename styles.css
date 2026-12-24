@@ -1092,6 +1092,12 @@ body.admin-pwa-shell {
   min-height: 100%;
 }
 
+/* Embedded admin pages sit beneath the host page's mobile navigation. */
+.admin-pwa-embedded-layout #masterBarangModal > section {
+  max-height: calc(100dvh - 5rem);
+  transform: translateY(-3rem);
+}
+
 .admin-pwa-bottom-nav {
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
   transform: translateZ(0);
@@ -1256,3 +1262,6 @@ body.admin-pwa-shell {
     animation: none;
   }
 }
+
+/* Keep the mobile web app at its designed scale while preserving normal scrolling. */
+html { touch-action: pan-x pan-y; }

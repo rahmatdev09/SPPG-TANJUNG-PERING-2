@@ -1,6 +1,6 @@
-{
-  "id": "./absensi-relawan.html",
-  "name": "Absensi Relawan SPPG",
+﻿{
+  "id": "./absensi-relawan.html?app=absensi-relawan",
+  "name": "Aplikasi Absensi Relawan SPPG",
   "short_name": "Absensi Relawan",
   "description": "Aplikasi absensi, riwayat kehadiran, dan penggantian relawan SPPG.",
   "start_url": "./absensi-relawan.html",

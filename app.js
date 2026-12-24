@@ -381,6 +381,11 @@ function normalizeAccountEmail(email) {
     .toLowerCase();
 }
 
+function normalizeAccountEmailList(value) {
+  const entries = Array.isArray(value) ? value : String(value || "").split(/[;,\n\r]+/);
+  return [...new Set(entries.map(normalizeAccountEmail).filter(Boolean))];
+}
+
 async function getAccountAccess(email) {
   const normalizedEmail = normalizeAccountEmail(email);
   if (!normalizedEmail) return null;
@@ -9900,13 +9905,7 @@ async function loadMenuPosterImage(source, driveFileId = "") {
 }
 
 function wrapPosterText(context, value, maxWidth, maxLines = 3) {
-  const lines = wrapCanvasText(context, value, maxWidth);
-  if (lines.length <= maxLines) return lines;
-  const kept = lines.slice(0, maxLines);
-  let last = kept[maxLines - 1];
-  while (last.length > 3 && context.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
-  kept[maxLines - 1] = `${last}…`;
-  return kept;
+  return wrapCanvasText(context, value, maxWidth);
 }
 
 async function buildMenuPosterImage(menu) {
@@ -9925,9 +9924,7 @@ async function buildMenuPosterImage(menu) {
     image.src = "./assets/poster/template.png";
   });
   const photoCacheKey = `${menu.id || menu.tanggal || "menu"}|${menu.fotoPorsiBesarDriveFileId || menu.fotoPorsiBesar || menu.fotoMenu || ""}|${menu.fotoPorsiKecilDriveFileId || menu.fotoPorsiKecil || ""}`;
-  if (menuPosterPhotoCache.key !== photoCacheKey) {
-    menuPosterPhotoCache = { key: photoCacheKey, besar: null, kecil: null };
-  }
+  if (menuPosterPhotoCache.key !== photoCacheKey) menuPosterPhotoCache = { key: photoCacheKey, besar: null, kecil: null };
   const [template, largePhoto, smallPhoto] = await Promise.all([
     loadTemplate(),
     menuPosterPhotoCache.besar || loadMenuPosterImage(menu.fotoPorsiBesar || menu.fotoMenu || "", menu.fotoPorsiBesarDriveFileId || "").then((image) => (menuPosterPhotoCache.besar = image)),
@@ -9948,8 +9945,6 @@ async function buildMenuPosterImage(menu) {
     const scale = Math.max(w / image.width, h / image.height) * zoom;
     const dw = image.width * scale;
     const dh = image.height * scale;
-    // Keep panning predictable at every zoom level, including when the source
-    // photo has the same aspect ratio as its frame.
     const dx = (w - dw) / 2 + (Number(adjustment.x) || 0) * w * 0.25 * zoom;
     const dy = (h - dh) / 2 + (Number(adjustment.y) || 0) * h * 0.25 * zoom;
     context.drawImage(image, x + dx, y + dy, dw, dh);
@@ -9965,7 +9960,6 @@ async function buildMenuPosterImage(menu) {
     context.restore();
   };
 
-  // Keep the supplied BGN artwork untouched; replace only its editable text/photo zones.
   context.fillStyle = "#0b234b";
   context.beginPath();
   context.roundRect(382, 43, 316, 58, 30);
@@ -9975,19 +9969,31 @@ async function buildMenuPosterImage(menu) {
   context.font = "bold 24px Arial, sans-serif";
   context.fillText(String(settings.kitchenName || "SPPG - NAILA JASMIN").toLocaleUpperCase("id-ID"), 540, 80, 292);
 
-  context.fillStyle = "#102d5b";
-  context.textAlign = "center";
-  context.font = "bold 38px Arial, sans-serif";
-  const menuLines = wrapPosterText(context, String(menu.namaMenu || "Menu harian").toLocaleUpperCase("id-ID"), 720, 2);
-  const menuLineStart = menuLines.length > 1 ? 340 : 370;
-  menuLines.forEach((line, index) => context.fillText(line, 540, menuLineStart + index * 43));
+  const fullDate = menu.tanggal
+    ? new Date(`${menu.tanggal}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })
+    : "Tanggal belum diatur";
+  context.fillStyle = "#0b234b";
+  context.font = "bold 24px Arial, sans-serif";
+  context.fillText(fullDate.toLocaleUpperCase("id-ID"), 540, 126, 900);
 
+  context.fillStyle = "#102d5b";
+  const menuTitle = String(menu.namaMenu || "Menu harian").toLocaleUpperCase("id-ID");
+  let menuFontSize = 38;
+  let menuLines = [];
+  do {
+    context.font = `bold ${menuFontSize}px Arial, sans-serif`;
+    menuLines = wrapPosterText(context, menuTitle, 930);
+    if (menuLines.length * menuFontSize * 1.12 <= 82 || menuFontSize <= 14) break;
+    menuFontSize -= 2;
+  } while (menuFontSize > 12);
+  const menuLineHeight = menuFontSize * 1.12;
+  const menuLineStart = 306 + Math.max(0, (82 - menuLines.length * menuLineHeight) / 2) + menuFontSize;
+  menuLines.forEach((line, index) => context.fillText(line, 540, menuLineStart + index * menuLineHeight, 950));
   drawInFrame(largePhoto, 96, 421, 390, 523, menuPosterPhotoAdjust.besar);
   drawInFrame(smallPhoto, 594, 421, 390, 523, menuPosterPhotoAdjust.kecil);
 
   const bigAkg = getMenuAkgForPortion(menu, "besar");
   const smallAkg = getMenuAkgForPortion(menu, "kecil");
-  // Draw AKG values transparently over the clean wood area in the supplied template.
   const drawAkgValues = (x, akg) => {
     const rows = [
       ["Kalori", `${akg.energi ?? "-"} kkal`, "Karbohidrat", `${akg.karbohidrat ?? "-"} g`],
@@ -10013,24 +10019,40 @@ async function buildMenuPosterImage(menu) {
   drawAkgValues(44, smallAkg);
   drawAkgValues(554, bigAkg);
 
-  context.fillStyle = "#0b234b";
-  context.font = "bold 30px Arial, sans-serif";
-  context.textAlign = "right";
-  const fullDate = menu.tanggal
-    ? new Date(`${menu.tanggal}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })
-    : "";
   const pmSnapshot = getMenuPMSnapshot(menu.tanggal).record;
   const totalPM = Number(menu.totalPenerima ?? pmSnapshot?.totalPenerima ?? Math.max(0, Number(menu.porsiBesar || 0) + Number(menu.porsiKecil || 0) - Number(menu.totalSampel || 0)));
   const totalSample = Number(menu.totalSampel ?? pmSnapshot?.totalSampel ?? 0);
-  context.fillText(fullDate.toLocaleUpperCase("id-ID"), 1020, 1225, 430);
-  context.font = "bold 22px Arial, sans-serif";
-  context.fillText(`TOTAL PM: ${totalPM.toLocaleString("id-ID")}`, 1020, 1260, 430);
-  context.fillText(`TOTAL SAMPEL: ${totalSample.toLocaleString("id-ID")}`, 1020, 1292, 430);
-  context.font = "bold 18px Arial, sans-serif";
-  context.fillText(`Porsi besar: ${Number(menu.porsiBesar || 0).toLocaleString("id-ID")}  |  kecil: ${Number(menu.porsiKecil || 0).toLocaleString("id-ID")}`, 1020, 1325, 430);
+  context.save();
+  context.fillStyle = "rgba(255, 255, 255, 0.94)";
+  context.beginPath();
+  context.roundRect(42, 1180, 996, 150, 24);
+  context.fill();
+  const stats = [
+    ["TOTAL PM", totalPM, "#eaf5fb"],
+    ["SAMPEL", totalSample, "#eef2ff"],
+    ["PORSI BESAR", Number(menu.porsiBesar || 0), "#fff4df"],
+    ["PORSI KECIL", Number(menu.porsiKecil || 0), "#fff4df"],
+  ];
+  const statWidth = 224;
+  const statGap = 16;
+  const statStartX = 64;
+  stats.forEach(([label, value, color], index) => {
+    const x = statStartX + index * (statWidth + statGap);
+    context.fillStyle = color;
+    context.beginPath();
+    context.roundRect(x, 1205, statWidth, 100, 14);
+    context.fill();
+    context.textAlign = "center";
+    context.fillStyle = "#52647c";
+    context.font = "bold 15px Arial, sans-serif";
+    context.fillText(label, x + statWidth / 2, 1242, statWidth - 18);
+    context.fillStyle = "#0b234b";
+    context.font = "bold 28px Arial, sans-serif";
+    context.fillText(Number(value).toLocaleString("id-ID"), x + statWidth / 2, 1282, statWidth - 18);
+  });
+  context.restore();
   return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Poster menu gagal dibuat.")), "image/png"));
 }
-
 async function getMenuPosterPhotoPreviewUrl(bitmap) {
   if (!bitmap) return "";
   const canvas = document.createElement("canvas");
@@ -13184,6 +13206,7 @@ function buildDailyPMSnapshot(pms, date) {
       return {
         pmId: String(pm.id),
         picEmail: normalizeAccountEmail(pm.picEmail),
+        picEmails: normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail),
         nama: pm.nama || "PM tanpa nama",
         jenis: pm.jenis || "PM",
         totalPenerima,
@@ -13288,7 +13311,7 @@ async function persistPMSchoolIncentiveRows(record) {
   if (!record?.date || !Array.isArray(record.pmDetails)) return;
   const rows = record.pmDetails.filter((item) => item.picEmail && item.pmId).map((item) => ({
     ...item,
-    syncKey: `${record.date}|${item.pmId}|${normalizeAccountEmail(item.picEmail)}|${Number(item.totalPorsiInsentif || 0)}|${record.updatedAt || ""}`,
+    syncKey: `${record.date}|${item.pmId}|${normalizeAccountEmailList(item.picEmails?.length ? item.picEmails : item.picEmail).join(",")}|${Number(item.totalPorsiInsentif || 0)}|${record.updatedAt || ""}`,
   })).filter((item) => !pmSchoolIncentiveSyncCache.has(item.syncKey));
   if (!rows.length) return;
   try {
@@ -13299,6 +13322,7 @@ async function persistPMSchoolIncentiveRows(record) {
         pmId: String(item.pmId),
         pmName: String(item.nama || "PM"),
         picEmail: normalizeAccountEmail(item.picEmail),
+        picEmails: normalizeAccountEmailList(item.picEmails?.length ? item.picEmails : item.picEmail),
         totalPenerima: Number(item.totalPenerima || 0),
         jumlahSampel: Number(item.jumlahSampel || 0),
         totalPorsiInsentif: Number(item.totalPorsiInsentif || 0),
@@ -13327,7 +13351,8 @@ async function syncPMSchoolIncentiveHistory() {
   for (const record of records) {
     const details = (Array.isArray(record.pmDetails) ? record.pmDetails : []).map((item) => {
       const pm = currentPms.get(String(item.pmId));
-      return { ...item, picEmail: item.picEmail || pm?.picEmail || "" };
+      const picEmails = normalizeAccountEmailList(item.picEmails?.length ? item.picEmails : pm?.picEmails?.length ? pm.picEmails : item.picEmail || pm?.picEmail || "");
+      return { ...item, picEmails, picEmail: item.picEmail || picEmails[0] || "" };
     });
     try {
       await persistPMSchoolIncentiveRows({ ...record, pmDetails: details });
@@ -13524,12 +13549,82 @@ window.togglePMStatus = async function (id) {
   }
 };
 
+window.renderPMPicEmailChips = function (value = "") {
+  const input = document.getElementById("inputPicEmailPM");
+  const container = document.getElementById("pmPicEmailChips");
+  const status = document.getElementById("pmPicEmailStatus");
+  if (!input || !container) return;
+  const emails = normalizeAccountEmailList(value);
+  input.value = emails.join(", ");
+  container.innerHTML = emails.map((email) => `<span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-sky-100 bg-sky-50 py-1 pl-2.5 pr-1.5 text-[11px] font-semibold text-slate-700"><i class="fa-solid fa-envelope text-[10px] text-sky-600"></i><span class="max-w-[220px] truncate">${escapeHtml(email)}</span><span class="pm-pic-email-badge ml-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500" data-email="${escapeHtml(email)}">Memeriksa...</span><button type="button" onclick="removePMPicEmail(this.dataset.email)" data-email="${escapeHtml(email)}" class="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-white hover:text-rose-600" aria-label="Hapus ${escapeHtml(email)}"><i class="fa-solid fa-xmark"></i></button></span>`).join("");
+  if (status) status.textContent = emails.length ? `${emails.length} email PIC ditambahkan.` : "Belum ada email PIC ditambahkan.";
+  emails.forEach(async (email) => {
+    const badge = [...container.querySelectorAll(".pm-pic-email-badge")].find((item) => item.dataset.email === email);
+    if (!badge) return;
+    try {
+      const snapshot = await getDoc(doc(db, "app_users", email));
+      if (!badge.isConnected) return;
+      if (!snapshot.exists()) {
+        badge.textContent = "Akun baru";
+        badge.className = "pm-pic-email-badge ml-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-semibold text-sky-700";
+      } else if (snapshot.data().role === USER_ROLES.SCHOOL_PIC && snapshot.data().active !== false) {
+        badge.textContent = "PIC aktif";
+        badge.className = "pm-pic-email-badge ml-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700";
+      } else {
+        badge.textContent = "Akun terdaftar";
+        badge.className = "pm-pic-email-badge ml-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700";
+      }
+    } catch {
+      if (!badge.isConnected) return;
+      badge.textContent = "Status tidak tersedia";
+      badge.className = "pm-pic-email-badge ml-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500";
+    }
+  });
+};
+
+window.addPMPicEmail = function () {
+  const draft = document.getElementById("pmPicEmailDraft");
+  const status = document.getElementById("pmPicEmailStatus");
+  const entries = String(draft?.value || "").split(/[;,\n\r]+/).map(normalizeAccountEmail).filter(Boolean);
+  if (!entries.length) return draft?.focus();
+  const invalid = entries.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  if (invalid.length) {
+    if (status) status.textContent = `Format email belum valid: ${invalid.join(", ")}`;
+    status?.classList.add("text-rose-600");
+    return;
+  }
+  const current = normalizeAccountEmailList(document.getElementById("inputPicEmailPM")?.value || "");
+  const duplicates = entries.filter((email) => current.includes(email));
+  const combined = [...current, ...entries.filter((email) => !current.includes(email))];
+  window.renderPMPicEmailChips(combined);
+  if (duplicates.length && status) status.textContent = `Email sudah ada: ${duplicates.join(", ")}`;
+  status?.classList.remove("text-rose-600");
+  if (draft) { draft.value = ""; draft.focus(); }
+};
+
+window.removePMPicEmail = function (email) {
+  const current = normalizeAccountEmailList(document.getElementById("inputPicEmailPM")?.value || "");
+  window.renderPMPicEmailChips(current.filter((item) => item !== normalizeAccountEmail(email)));
+};
+
+document.getElementById("pmPicEmailAddBtn")?.addEventListener("click", window.addPMPicEmail);
+document.getElementById("pmPicEmailDraft")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === "," || event.key === ";") {
+    event.preventDefault();
+    window.addPMPicEmail();
+  }
+});
+document.getElementById("pmPicEmailDraft")?.addEventListener("input", (event) => {
+  if (/[;,\n\r]/.test(event.currentTarget.value)) window.addPMPicEmail();
+});
+
 window.openModalPM = function () {
   if (!canEditPM()) return showToast("Role Anda hanya dapat melihat data penerima manfaat", "error");
   const form = document.getElementById("formPM");
   if (!form) return;
   form.reset();
   document.getElementById("inputPMId").value = "";
+  window.renderPMPicEmailChips("");
   renderPMDriverOptions("");
   document.getElementById("inputCatatanNonaktifPM").value = "";
   document.getElementById("modalPMTitle").innerText = "Tambah Penerima Manfaat";
@@ -13661,8 +13756,7 @@ window.editPM = function (id) {
   updatePMDeactivationNoteVisibility();
   document.getElementById("inputNamaPM").value = pm.nama || "";
   document.getElementById("inputLokasiPM").value = pm.lokasi || "";
-  const picEmailField = document.getElementById("inputPicEmailPM");
-  if (picEmailField) picEmailField.value = pm.picEmail || "";
+  window.renderPMPicEmailChips(pm.picEmails?.length ? pm.picEmails : pm.picEmail);
   const savedDriver = getPMDriverProfiles().find((driver) =>
     String(driver.id) === String(pm.driverId || pm.driverEmail || "") ||
     (pm.platNomor && String(driver.platNomor || "").toUpperCase() === String(pm.platNomor).toUpperCase()) ||
@@ -13837,7 +13931,8 @@ window.savePM = async function (event) {
       0,
     ),
     lokasi: document.getElementById("inputLokasiPM").value.trim(),
-    picEmail: normalizeAccountEmail(document.getElementById("inputPicEmailPM")?.value || ""),
+    picEmails: normalizeAccountEmailList(document.getElementById("inputPicEmailPM")?.value || ""),
+    picEmail: normalizeAccountEmailList(document.getElementById("inputPicEmailPM")?.value || "")[0] || "",
     driverId: document.getElementById("inputDriverPM")?.value || "",
     driverEmail: selectedDriver?.email || "",
     driver: selectedDriver?.name || "",
@@ -13853,27 +13948,36 @@ window.savePM = async function (event) {
         : "",
   };
 
-  const picAssignedToOtherSchool = data.picEmail && window.appState.pms.some((pm) =>
-    String(pm.id) !== String(id) &&
-    normalizeAccountEmail(pm.picEmail) === data.picEmail
-  );
-  if (picAssignedToOtherSchool) {
-    showToast("Satu email PIC hanya dapat ditautkan ke satu sekolah.", "error");
+  const rawPicValue = document.getElementById("inputPicEmailPM")?.value || "";
+  const rawPicEmails = String(rawPicValue).split(/[;,\n\r]+/).map(normalizeAccountEmail).filter(Boolean);
+  const invalidPicEmails = rawPicEmails.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  if (invalidPicEmails.length) {
+    showToast(`Format email PIC tidak valid: ${invalidPicEmails.join(", ")}`, "error");
     return;
   }
-
+  if (new Set(rawPicEmails).size !== rawPicEmails.length) {
+    showToast("Ada email PIC yang ditulis lebih dari sekali.", "error");
+    return;
+  }
+  const picAssignedToOtherSchool = rawPicEmails.filter((email) => window.appState.pms.some((pm) =>
+    String(pm.id) !== String(id) && normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail).includes(email)
+  ));
+  if (picAssignedToOtherSchool.length) {
+    showToast(`Email berikut sudah ditautkan ke sekolah lain: ${picAssignedToOtherSchool.join(", ")}`, "error");
+    return;
+  }
   const submitButton = event.submitter;
   setButtonLoading(submitButton, true, "Menyimpan...");
   try {
     await setDoc(doc(db, "pms", id), data);
-    if (data.picEmail) {
+    for (const picEmail of data.picEmails) {
       try {
-        const picAccountRef = doc(db, "app_users", data.picEmail);
+        const picAccountRef = doc(db, "app_users", picEmail);
         const picAccount = await getDoc(picAccountRef);
         if (!picAccount.exists()) {
           const now = new Date().toISOString();
           await setDoc(picAccountRef, {
-            email: data.picEmail,
+            email: picEmail,
             role: USER_ROLES.SCHOOL_PIC,
             active: true,
             createdAt: now,
@@ -13882,7 +13986,7 @@ window.savePM = async function (event) {
           });
         }
       } catch (picAccountError) {
-        console.warn("PM tersimpan, tetapi akun PIC belum dapat didaftarkan:", picAccountError);
+        console.warn(`PM tersimpan, tetapi akun PIC ${picEmail} belum dapat didaftarkan:`, picAccountError);
       }
     }
     upsertPMInState(data);
