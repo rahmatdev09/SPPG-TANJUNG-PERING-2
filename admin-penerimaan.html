@@ -83,6 +83,7 @@
           <div class="min-w-0"><p class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Periode aktif</p><p id="adminPwaPeriodRange" class="mt-1 text-sm font-extrabold text-slate-900">Memuat periode...</p><p id="adminPwaPeriodStatus" class="mt-1 text-[10px] text-slate-500">Periode rekap aplikasi</p></div>
         </div>
       </section>
+      <section id="adminDashDeliveryAlert" class="hidden rounded-2xl border p-4 shadow-sm sm:p-5" aria-live="polite"></section>
       <section
         class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
       >
@@ -151,6 +152,10 @@
         <button type="button" onclick="showAdminPwaTab('poster')" class="group flex min-h-24 items-center gap-3 rounded-2xl border border-violet-200 bg-white p-4 text-left shadow-sm transition hover:border-violet-300 hover:bg-violet-50" aria-label="Buka menu poster">
           <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700"><i class="fa-solid fa-image text-lg"></i></span>
           <span class="min-w-0"><strong class="block text-sm text-slate-800">Poster Menu</strong><span class="mt-1 block text-[11px] leading-4 text-slate-500">Buat, unduh, dan bagikan poster</span></span>
+        </button>
+        <button type="button" onclick="showAdminPwaTab('berita-acara')" class="group flex min-h-24 items-center gap-3 rounded-2xl border border-sky-200 bg-white p-4 text-left shadow-sm transition hover:border-sky-300 hover:bg-sky-50" aria-label="Buka unggah berita acara">
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700"><i class="fa-solid fa-file-circle-check text-lg"></i></span>
+          <span class="min-w-0"><strong class="block text-sm text-slate-800">Berita Acara</strong><span class="mt-1 block text-[11px] leading-4 text-slate-500">Unggah foto berita acara ke Drive</span></span>
         </button>
       </section>
       <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -232,6 +237,50 @@
         <i class="fa-solid fa-camera"></i> Catat Penerimaan Barang
       </button>
     </main>
+    <main id="adminBeritaAcaraPanel" class="mx-auto hidden max-w-5xl space-y-5 px-4 pb-28 pt-5 sm:px-6 sm:pt-8" aria-hidden="true">
+      <section class="rounded-2xl border border-sky-100 bg-gradient-to-br from-sky-50 to-white p-5 shadow-sm">
+        <div class="flex items-start gap-3">
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700"><i class="fa-solid fa-file-circle-check text-lg"></i></span>
+          <div>
+            <h2 class="font-bold text-slate-900">Distribusi harian &amp; berita acara</h2>
+            <p class="mt-1 text-xs leading-relaxed text-slate-600">Daftar tujuan diambil dari rekap PM pada tanggal yang dipilih. Unggah satu foto bukti untuk tiap sekolah atau Posyandu/B3 agar status hari itu selesai.</p>
+          </div>
+        </div>
+      </section>
+      <section class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex flex-col gap-4 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2"><span class="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-700"><i class="fa-solid fa-list-check"></i></span><h2 class="text-sm font-bold text-slate-900">Status berita acara per tanggal</h2></div>
+            <p id="adminBeritaAcaraProgressText" class="mt-2 text-[11px] text-slate-500">Pilih tanggal untuk melihat tujuan distribusi.</p>
+          </div>
+          <label class="block w-full sm:max-w-xs">
+            <span class="mb-1.5 block text-[10px] font-bold uppercase tracking-wide text-slate-400">Tanggal rekap PM</span>
+            <input id="adminBeritaAcaraDate" type="date" required onchange="renderAdminBeritaAcaraPanel()" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-sky-300 focus:bg-white focus:ring-2 focus:ring-sky-500/20" />
+          </label>
+        </div>
+        <div class="p-4 sm:p-5">
+          <div class="mb-4 h-1.5 overflow-hidden rounded-full bg-slate-100"><div id="adminBeritaAcaraProgressBar" class="h-full w-0 rounded-full bg-emerald-500 transition-all duration-300"></div></div>
+          <div class="mb-4 grid grid-cols-3 gap-2 sm:gap-3">
+            <div class="rounded-2xl border border-slate-100 bg-slate-50 p-3 sm:p-4"><span class="block text-[9px] font-bold uppercase tracking-wide text-slate-400 sm:text-[10px]">Tujuan</span><strong id="adminBeritaAcaraTotal" class="mt-1 block text-lg font-extrabold text-slate-900 sm:text-xl">â€”</strong></div>
+            <div class="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-3 sm:p-4"><span class="block text-[9px] font-bold uppercase tracking-wide text-emerald-700 sm:text-[10px]">Selesai</span><strong id="adminBeritaAcaraDone" class="mt-1 block text-lg font-extrabold text-emerald-800 sm:text-xl">â€”</strong></div>
+            <div class="rounded-2xl border border-amber-100 bg-amber-50/70 p-3 sm:p-4"><span class="block text-[9px] font-bold uppercase tracking-wide text-amber-700 sm:text-[10px]">Menunggu</span><strong id="adminBeritaAcaraPending" class="mt-1 block text-lg font-extrabold text-amber-800 sm:text-xl">â€”</strong></div>
+          </div>
+          <div id="adminBeritaAcaraList" class="mx-auto max-w-3xl space-y-3" aria-live="polite"><div class="animate-pulse rounded-2xl border border-slate-200 bg-white p-5"><div class="h-20 rounded-xl bg-slate-100"></div></div></div>
+        </div>
+      </section>
+      <input id="adminBeritaAcaraSchool" type="hidden" />
+      <input id="adminBeritaAcaraPhoto" type="file" accept="image/*" capture="environment" class="hidden" onchange="prepareAdminBeritaAcaraPhoto(event)" />
+      <a href="https://drive.google.com/drive/u/7/folders/11dOs61u1hCt_0W3TxVg1SwLP3rLpfbVa" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50"><i class="fa-brands fa-google-drive text-sky-700"></i>Buka folder Google Drive tujuan<i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i></a>
+    </main>
+    <div id="adminBeritaAcaraPreviewModal" class="fixed inset-0 z-[120] hidden items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" onclick="if(event.target===this)closeAdminBeritaAcaraPreview()">
+      <section class="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="adminBeritaAcaraPreviewTitle">
+        <header class="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-100 bg-white px-5 py-4"><div class="min-w-0"><p class="text-[10px] font-bold uppercase tracking-wider text-sky-700">Pratinjau sebelum upload</p><h2 id="adminBeritaAcaraPreviewTitle" class="mt-1 truncate text-base font-bold text-slate-900">Berita acara</h2><p id="adminBeritaAcaraPreviewFileName" class="mt-1 truncate text-[10px] text-slate-500"></p></div><button type="button" onclick="closeAdminBeritaAcaraPreview()" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500" aria-label="Tutup pratinjau"><i class="fa-solid fa-xmark"></i></button></header>
+        <div class="p-4 sm:p-5"><img id="adminBeritaAcaraPreviewImage" alt="Pratinjau foto berita acara" class="max-h-[55dvh] w-full rounded-2xl bg-slate-50 object-contain" /><div id="adminBeritaAcaraUploadProgress" class="mt-4 hidden rounded-xl border border-sky-100 bg-sky-50 p-3" role="status" aria-live="polite"><div class="mb-2 flex items-center justify-between gap-3 text-[11px]"><span id="adminBeritaAcaraUploadProgressText" class="font-semibold text-sky-900">Menyiapkan upload...</span><span id="adminBeritaAcaraUploadProgressValue" class="font-bold text-sky-800">0%</span></div><div class="h-2 overflow-hidden rounded-full bg-white"><div id="adminBeritaAcaraUploadProgressBar" class="h-full w-0 rounded-full bg-sky-600 transition-[width] duration-200"></div></div></div><div class="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onclick="closeAdminBeritaAcaraPreview()" class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-600">Batal</button><button id="adminBeritaAcaraConfirmUpload" type="button" onclick="submitAdminBeritaAcara()" class="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-3 text-xs font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-cloud-arrow-up"></i>Upload foto berita acara</button></div></div>
+      </section>
+    </div>
+    <div id="adminBeritaAcaraSuccessModal" class="fixed inset-0 z-[130] hidden items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" onclick="if(event.target===this)closeAdminBeritaAcaraSuccess()">
+      <section class="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="adminBeritaAcaraSuccessTitle"><span class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700"><i class="fa-solid fa-check text-2xl"></i></span><h2 id="adminBeritaAcaraSuccessTitle" class="mt-4 text-lg font-extrabold text-slate-900">Berita acara berhasil diunggah</h2><p id="adminBeritaAcaraSuccessSchool" class="mt-2 text-sm font-semibold text-slate-700"></p><p id="adminBeritaAcaraSuccessDate" class="mt-1 text-xs text-slate-500"></p><div class="mt-5 grid grid-cols-2 gap-2"><a id="adminBeritaAcaraSuccessDriveLink" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs font-bold text-slate-700"><i class="fa-brands fa-google-drive text-sky-700"></i>Lihat foto</a><button type="button" onclick="closeAdminBeritaAcaraSuccess()" class="rounded-xl bg-sky-700 px-3 py-3 text-xs font-bold text-white">Selesai</button></div></section>
+    </div>
     <main
       id="adminPosterPanel"
       class="mx-auto hidden max-w-3xl space-y-5 px-4 pb-28 pt-5 sm:px-6 sm:pt-8"
@@ -991,7 +1040,7 @@
               ><span
                 id="adminArrivalPhotoName"
                 class="mt-1 text-[10px] text-slate-400"
-                >JPG, PNG, atau WebP · Maksimal 20 MB</span
+                >JPG, PNG, atau WebP Â· Maksimal 20 MB</span
               ><input
                 id="adminArrivalPhoto"
                 type="file"
@@ -1107,7 +1156,7 @@
       id="toastContainer"
       class="pointer-events-none fixed bottom-5 right-5 z-[60] flex flex-col gap-2"
     ></div>
-    <script type="module" src="./app.js?v=225"></script>
+    <script type="module" src="./app.js?v=273"></script>
   </body>
 </html>
 

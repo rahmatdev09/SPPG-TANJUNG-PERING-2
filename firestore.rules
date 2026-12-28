@@ -46,6 +46,40 @@ service cloud.firestore {
         || (hasActiveAccount() && get(accountPath()).data.role == 'akuntan');
     }
 
+    function isAccountant() {
+      return hasActiveAccount() && get(accountPath()).data.role == 'akuntan';
+    }
+
+    function isAccountantApprovedStockEvent(event) {
+      let sourcePath = /databases/$(database)/documents/$(event.sourceCollection)/$(event.sourceItemId);
+      let sourceField = event.sourceCollection == 'operational_items'
+        ? 'sourceOperationalItemIds'
+        : 'sourcePlanningItemIds';
+      return isAccountant()
+        && event.type == 'masuk'
+        && event.note == 'Stok masuk otomatis setelah ACC akuntan'
+        && event.createdBy == request.auth.token.email
+        && event.sourceItemId is string
+        && event.sourceCollection in ['mbg_items', 'operational_items']
+        && request.resource.data.get(sourceField, []).hasAny([event.sourceItemId])
+        && getAfter(sourcePath).data.statusSuperAdmin == 'ACC';
+    }
+
+    function accountantHasNotAddedSourceBefore(event) {
+      let sourceField = event.sourceCollection == 'operational_items'
+        ? 'sourceOperationalItemIds'
+        : 'sourcePlanningItemIds';
+      return !resource.data.get(sourceField, []).hasAny([event.sourceItemId]);
+    }
+
+    function isDashboardStaff() {
+      return isSuperAdmin()
+        || (signedIn()
+          && exists(accountPath())
+          && get(accountPath()).data.active == true
+          && get(accountPath()).data.role in ['admin_logistik', 'ahli_gizi', 'akuntan', 'aslap']);
+    }
+
     function isVolunteer() {
       return hasActiveAccount() && get(accountPath()).data.role == 'relawan';
     }
@@ -107,7 +141,21 @@ service cloud.firestore {
 
     match /inventory_items/{itemId} {
       allow read: if hasPremiumAppAccess();
-      allow write: if isOperationalAdmin();
+      allow create: if isOperationalAdmin()
+        || (request.resource.data.datang is number
+          && request.resource.data.stockHistory is list
+          && request.resource.data.stockHistory.size() == 1
+          && isAccountantApprovedStockEvent(request.resource.data.stockHistory[0]));
+      allow update: if isOperationalAdmin()
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'datang', 'stockHistory', 'sourcePlanningItemIds', 'sourceOperationalItemIds'
+          ])
+          && request.resource.data.datang is number
+          && request.resource.data.stockHistory is list
+          && request.resource.data.stockHistory.size() == resource.data.get('stockHistory', []).size() + 1
+          && isAccountantApprovedStockEvent(request.resource.data.stockHistory[request.resource.data.stockHistory.size() - 1])
+          && accountantHasNotAddedSourceBefore(request.resource.data.stockHistory[request.resource.data.stockHistory.size() - 1]));
+      allow delete: if isOperationalAdmin();
     }
 
     match /app_metadata/{metadataId} {
@@ -119,6 +167,18 @@ service cloud.firestore {
       allow get: if hasPremiumAppAccess() || (signedIn() && settingId == 'organization');
       allow list: if hasPremiumAppAccess();
       allow write: if isOperationalAdmin();
+    }
+
+    match /audit_logs/{auditId} {
+      allow read: if isDashboardStaff();
+      allow create: if isDashboardStaff()
+        && request.resource.data.actorEmail == request.auth.token.email
+        && request.resource.data.module is string
+        && request.resource.data.recordId is string
+        && request.resource.data.action in ['tambah', 'ubah', 'hapus']
+        && request.resource.data.changes is list
+        && request.resource.data.createdAt is string;
+      allow update, delete: if false;
     }
 
     match /suppliers/{supplierId} {
@@ -217,6 +277,18 @@ service cloud.firestore {
       allow delete: if isOperationalAdmin();
     }
 
+    match /school_delivery_records/{recordId} {
+      allow read: if hasPremiumAppAccess();
+      allow create, update: if isOperationalAdmin()
+        && request.resource.data.date is string
+        && request.resource.data.pmId is string
+        && request.resource.data.pmName is string
+        && request.resource.data.driveFileId is string
+        && request.resource.data.driveFileUrl is string
+        && request.resource.data.completedAt is string;
+      allow delete: if isOperationalAdmin();
+    }
+
     match /school_meal_receipts/{receiptId} {
       allow read: if isOperationalAdmin()
         || (hasActiveAccount() && get(accountPath()).data.role == 'ahli_gizi')
@@ -264,12 +336,9 @@ service cloud.firestore {
     }
 
     match /attendance_divisions/{divisionId} {
-      allow read: if isOperationalAdmin();
+      allow read: if isDashboardStaff() || isVolunteer();
       allow create, update: if isOperationalAdmin()
-        && request.resource.data.name is string
-        && request.resource.data.shifts is list
-        && request.resource.data.dailySalary is number
-        && request.resource.data.dailySalary >= 0;
+        && request.resource.data.name is string;
       allow delete: if isOperationalAdmin();
     }
 

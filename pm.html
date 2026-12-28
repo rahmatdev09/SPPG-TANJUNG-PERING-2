@@ -245,10 +245,23 @@
             </button>
           </div>
 
+          <section id="pmMapSection" class="scroll-mt-24 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm sm:p-4">
+            <div class="mb-3 flex items-center justify-between gap-3 px-1">
+              <div><h3 class="text-xs font-bold text-slate-800">Peta lokasi PM</h3><p class="mt-0.5 text-[10px] text-slate-500">Ringkas agar daftar PM lebih cepat dijangkau.</p></div>
+              <button id="pmMapSizeBtn" type="button" onclick="togglePMMapSize()" class="rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 hover:bg-slate-50"><i class="fa-solid fa-up-right-and-down-left-from-center mr-1"></i>Perbesar peta</button>
+            </div>
+            <div id="pmMapSearchWrap" class="relative mb-3">
+              <label for="pmMapSearch" class="sr-only">Cari sekolah atau PM untuk fokus di peta</label>
+              <div class="flex gap-2">
+                <div class="relative min-w-0 flex-1"><i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i><input id="pmMapSearch" type="search" autocomplete="off" placeholder="Cari nama PM atau lokasi untuk fokus di peta" oninput="renderPMMapSearchResults()" onblur="window.setTimeout(()=>document.getElementById('pmMapSearchResults')?.classList.add('hidden'),180)" class="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" /></div>
+                <button type="button" onclick="renderPMMapSearchResults();document.getElementById('pmMapSearch').focus()" class="shrink-0 rounded-xl bg-sky-600 px-3 text-[10px] font-bold text-white hover:bg-sky-700"><i class="fa-solid fa-location-crosshairs mr-1"></i>Cari PM</button>
+              </div>
+              <div id="pmMapSearchResults" class="absolute left-0 right-0 top-full z-[600] mt-1 hidden max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl" role="listbox" aria-label="Hasil pencarian PM"></div>
+            </div>
           <div class="pm-map-shell">
             <div
               id="pmMap"
-              class="h-80 bg-slate-100 rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden"
+              class="h-48 bg-slate-100 rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden transition-[height] duration-300"
             ></div>
             <div class="pm-map-badge">
               <i class="fa-solid fa-map-location-dot"></i
@@ -277,6 +290,7 @@
               jarak.
             </p>
           </div>
+          </section>
 
           <div
             id="pmSummaryContainer"
@@ -303,13 +317,25 @@
             <tbody id="pmHistoryRows"><tr><td colspan="10" class="px-5 py-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat riwayat PM...</td></tr></tbody>
               </table>
             </div>
-            <p class="border-t border-slate-100 px-5 py-3 text-[10px] text-slate-400">Rekap harian diperbarui otomatis saat data PM disimpan. Sampel: 2 porsi per sekolah dan 1 porsi per Posyandu/B3; dihitung dalam pagu bahan baku, pagu operasional, dan insentif.</p>
+            <div id="pmHistoryPagination" class="hidden border-t border-slate-100 px-5 py-3"></div>
+            <p class="border-t border-slate-100 px-5 py-3 text-[10px] text-slate-400">Rekap harian diperbarui saat data PM disimpan. Sampel: 2 porsi per sekolah dan 1 porsi per Posyandu/B3. Insentif PIC sekolah dan insentif kader B3 dihitung terpisah.</p>
           </section>
 
-          <div
-            class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
-            id="pmCardsContainer"
-          ></div>
+          <section class="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+            <div class="border-b border-slate-100 p-5">
+              <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+                <div><h3 class="font-bold text-slate-800">Daftar Penerima Manfaat</h3><p class="mt-1 text-xs text-slate-500">Cari sekolah, periksa akses PIC, dan temukan data yang perlu dilengkapi.</p></div>
+                <span id="pmListCount" class="rounded-full bg-sky-50 px-3 py-1.5 text-[10px] font-bold text-sky-700" aria-live="polite">Memuat PM...</span>
+              </div>
+              <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <label class="relative sm:col-span-2"><span class="sr-only">Cari PM</span><i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i><input id="pmListSearch" oninput="renderPMCards()" type="search" placeholder="Cari nama, lokasi, email PIC, atau email kader B3" class="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-xs outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" /></label>
+                <label><span class="sr-only">Jenis PM</span><select id="pmFilterType" onchange="renderPMCards()" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:border-sky-400"><option value="all">Semua jenis</option><option>SD</option><option>TK</option><option>SMP</option><option>SMA</option><option>B3</option></select></label>
+                <label><span class="sr-only">Status PM</span><select id="pmFilterStatus" onchange="renderPMCards()" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:border-sky-400"><option value="Aktif">PM aktif</option><option value="all">Semua status</option><option value="Nonaktif">PM nonaktif</option></select></label>
+                <label class="sm:col-span-2 lg:col-span-4"><span class="sr-only">Kelengkapan data PM</span><select id="pmFilterCompleteness" onchange="renderPMCards()" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs outline-none focus:border-sky-400"><option value="all">Semua kelengkapan data</option><option value="complete">Data lengkap</option><option value="incomplete">Perlu dilengkapi</option></select></label>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 gap-4 p-4 md:grid-cols-2 xl:grid-cols-3" id="pmCardsContainer"></div>
+          </section>
         </section>
       </main>
     </div>
@@ -437,7 +463,7 @@
             </div>
             <p id="pmDriverStatus" class="mt-2 text-[10px] text-slate-500">Pilih driver untuk menghubungkan PM ke kendaraan.</p>
           </div>
-          <div>
+          <div id="pmPicEmailWrap">
             <label for="pmPicEmailDraft" class="mb-1 block font-semibold text-slate-700">Email akun PIC sekolah</label>
             <div id="pmPicEmailEditor" class="rounded-2xl border border-slate-200 bg-white p-2.5 transition focus-within:border-sky-400 focus-within:ring-2 focus-within:ring-sky-100">
               <div id="pmPicEmailChips" class="mb-2 flex flex-wrap gap-2"></div>
@@ -449,6 +475,11 @@
             </div>
             <div class="mt-2 flex items-start gap-1.5 text-[10px] leading-4 text-slate-500"><i class="fa-solid fa-circle-info mt-0.5 text-sky-600"></i><p>Tekan Enter atau Tambah untuk memasukkan email. Chip hijau berarti akun PIC sudah terdaftar; chip biru akan dibuat saat PM disimpan.</p></div>
             <p id="pmPicEmailStatus" class="mt-1 text-[10px] text-slate-500" aria-live="polite">Belum ada email PIC ditambahkan.</p>
+          </div>
+          <div id="pmKaderEmailWrap" class="hidden">
+            <label for="inputKaderEmailPM" class="mb-1 block font-semibold text-slate-700">Email kader B3</label>
+            <input id="inputKaderEmailPM" type="email" maxlength="180" autocomplete="email" placeholder="kader.posyandu@gmail.com" class="w-full rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 outline-none focus:border-emerald-400" />
+            <p class="mt-1 text-[10px] text-slate-500">Email ini khusus untuk kontak kader B3. Insentif kader dihitung terpisah dari insentif PIC sekolah.</p>
           </div>
           <div
             class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-3"
@@ -621,7 +652,7 @@
       src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
       crossorigin=""
     ></script>
-    <script type="module" src="./app.js?v=221"></script>
+    <script type="module" src="./app.js?v=273"></script>
   </body>
 </html>
 

@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = "mbg-pwa-v235-attendance-pwa-id";
+﻿const CACHE_NAME = "mbg-pwa-v274-master-card-compact-values";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -17,6 +17,7 @@ const APP_SHELL = [
   "./user.html",
   "./supplier.html",
   "./pm.html",
+  "./distribusi.html",
   "./dokumen.html",
   "./setting.html",
   "./surat.html",
@@ -24,7 +25,7 @@ const APP_SHELL = [
   "./referensi-menu.html",
   "./styles.css",
   "./app.js",
-  "./app.js?v=217",
+  "./app.js?v=273",
   "./assets/js/referensi-menu.js?v=4",
   "./manifest.webmanifest",
   "./assets/icon-192.svg",

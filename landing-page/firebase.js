@@ -1,4 +1,4 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { getApps, initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import {
   getAuth,
   GoogleAuthProvider,
@@ -16,7 +16,9 @@ export const firebaseConfig = {
   measurementId: "G-09CKXWMSFB",
 };
 
-export const app = initializeApp(firebaseConfig);
+const controlAppName = "sppg-smart-control";
+export const app = getApps().find((item) => item.name === controlAppName)
+  || initializeApp(firebaseConfig, controlAppName);
 export const functions = getFunctions(app, "asia-southeast1");
 export const auth = getAuth(app);
 export const db = getFirestore(app);

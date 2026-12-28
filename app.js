@@ -4,24 +4,32 @@ import {
   collection,
   onSnapshot,
   doc,
-  setDoc,
-  deleteDoc,
   deleteField,
   getDoc,
   getDocs,
   query,
   where,
+  orderBy,
+  limit,
   writeBatch,
   runTransaction,
+  setDoc as firestoreSetDoc,
+  deleteDoc as firestoreDeleteDoc,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   getAdditionalUserInfo,
   reauthenticateWithPopup,
   signOut,
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import {
+  auth as controlAuth,
+  db as controlDb,
+  accountCollection as controlAccountCollection,
+} from "./landing-page/firebase.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBmVv0d5rsBOF5tUau3LuRF-LasmgYNbXE",
@@ -36,16 +44,115 @@ const SPP_DRIVE_FOLDER_ID = "1FDdyffOW3IPyufzb2gu_jAgNb2yXlrJD";
 const MENU_PORTION_DRIVE_FOLDER_ID = "1f5-yqclNBzbzriwLiSS0zPMhVP2xjujw";
 const DOCUMENTS_DRIVE_FOLDER_ID = "1GdpX8IAHraDrh75ZFa9hNAu_nJckc0C4";
 const DOCUMENTS_DRIVE_FOLDER_URL = `https://drive.google.com/drive/folders/${DOCUMENTS_DRIVE_FOLDER_ID}`;
+const ADMIN_BERITA_ACARA_DRIVE_FOLDER_ID = "11dOs61u1hCt_0W3TxVg1SwLP3rLpfbVa";
 const GOOGLE_DRIVE_OAUTH_CLIENT_ID =
   "871982906822-7r840tdtsmfbqd4k307se4psfafcv2hu.apps.googleusercontent.com";
+const primaryApp = getApps().find((candidate) => candidate.name === "[DEFAULT]")
+  || initializeApp(firebaseConfig);
+const primaryDb = getFirestore(primaryApp);
+const primaryAuth = getAuth(primaryApp);
+const primaryGoogleProvider = new GoogleAuthProvider();
+primaryGoogleProvider.addScope("https://www.googleapis.com/auth/drive");
+const controlGoogleProvider = new GoogleAuthProvider();
+controlGoogleProvider.addScope("https://www.googleapis.com/auth/drive");
+let db = primaryDb;
+let auth = primaryAuth;
+let googleProvider = primaryGoogleProvider;
+let activeFirebaseMode = "primary";
+let activeTenantAccount = null;
+let pendingTenantAccount = null;
+let activeAuthUnsubscribe = null;
 window.firebaseConfigInfo = { ...firebaseConfig };
-
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
-const auth = getAuth(app);
-const googleProvider = new GoogleAuthProvider();
-googleProvider.addScope("https://www.googleapis.com/auth/drive");
+window.getKitchenSettingsStorageKey = () => {
+  const projectId = String(window.firebaseConfigInfo?.projectId || firebaseConfig.projectId);
+  return projectId === firebaseConfig.projectId ? "mbgKitchenSettings" : `mbgKitchenSettings:${projectId}`;
+};
 const legacyDummyBarangIds = new Set(["b1", "b2", "b3", "b4"]);
+
+const DASHBOARD_AUDIT_COLLECTIONS = new Set([
+  "pms", "menus", "purchase_orders", "inventory_items", "suppliers",
+  "payment_letters", "documents", "mbg_items", "operational_items",
+  "master_items", "school_meal_receipts", "pm_daily_history", "attendance_divisions",
+]);
+
+function auditValue(value) {
+  if (value === undefined) return "(belum ada)";
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) return `${value.length} item`;
+  if (typeof value === "object") return "Objek diperbarui";
+  return String(value);
+}
+
+function auditActor() {
+  return {
+    email: normalizeAccountEmail(window.appState?.user?.email || ""),
+    name: String(window.appState?.user?.displayName || window.appState?.user?.name || window.appState?.user?.email || "Pelaku belum tercatat"),
+  };
+}
+
+async function writeDashboardAudit(collectionName, recordId, action, before = {}, after = {}) {
+  if (!DASHBOARD_AUDIT_COLLECTIONS.has(collectionName)) return;
+  try {
+    const actor = auditActor();
+    const fields = [...new Set([...Object.keys(before || {}), ...Object.keys(after || {})])]
+      .filter((key) => !["createdAt", "updatedAt", "createdBy", "updatedBy", "photoDataUrl", "attachments", "stockHistory"].includes(key))
+      .filter((key) => JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]))
+      .slice(0, 12)
+      .map((key) => ({ field: key, before: auditValue(before?.[key]), after: auditValue(after?.[key]) }));
+    const ref = doc(collection(db, "audit_logs"));
+    const targetName = after?.nama || after?.namaMenu || after?.number || after?.nomor || after?.name || before?.nama || before?.namaMenu || before?.number || before?.nomor || before?.name || "";
+    await firestoreSetDoc(ref, {
+      module: collectionName,
+      recordId: String(recordId || ""),
+      targetName: String(targetName),
+      action,
+      actorEmail: actor.email,
+      actorName: actor.name,
+      changes: fields,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.warn("Jejak perubahan tidak tersimpan:", error);
+  }
+}
+
+async function setDoc(ref, data, options) {
+  const collectionName = ref?.parent?.id || "";
+  let before = {};
+  if (DASHBOARD_AUDIT_COLLECTIONS.has(collectionName)) {
+    try {
+      const snapshot = await getDoc(ref);
+      if (snapshot.exists()) before = snapshot.data();
+    } catch (error) {
+      console.warn("Nilai sebelum perubahan tidak dapat dibaca untuk audit:", error);
+    }
+  }
+  const auditActorData = auditActor();
+  const savedData = DASHBOARD_AUDIT_COLLECTIONS.has(collectionName)
+    ? { ...data, updatedByEmail: auditActorData.email, updatedByName: auditActorData.name }
+    : data;
+  await firestoreSetDoc(ref, savedData, options);
+  if (DASHBOARD_AUDIT_COLLECTIONS.has(collectionName)) {
+    const after = options?.merge ? { ...before, ...savedData } : savedData;
+    await writeDashboardAudit(collectionName, ref.id, Object.keys(before).length ? "ubah" : "tambah", before, after);
+  }
+}
+
+async function deleteDoc(ref) {
+  const collectionName = ref?.parent?.id || "";
+  let before = {};
+  if (DASHBOARD_AUDIT_COLLECTIONS.has(collectionName)) {
+    try {
+      const snapshot = await getDoc(ref);
+      if (snapshot.exists()) before = snapshot.data();
+    } catch (error) {
+      console.warn("Data sebelum penghapusan tidak dapat dibaca untuk audit:", error);
+    }
+  }
+  await firestoreDeleteDoc(ref);
+  if (DASHBOARD_AUDIT_COLLECTIONS.has(collectionName) && Object.keys(before).length)
+    await writeDashboardAudit(collectionName, ref.id, "hapus", before, {});
+}
 
 window.appState = {
   barang: [],
@@ -92,6 +199,11 @@ window.appState = {
   pmDailyHistory: [],
   pmDailyHistoryLoaded: false,
   pmDailyHistoryError: "",
+  schoolDeliveryRecords: [],
+  schoolDeliveryRecordsLoaded: false,
+  schoolDeliveryRecordsError: "",
+  schoolDeliveryHistoryPage: 1,
+  schoolDeliveryPreviewUrl: null,
   attendanceVolunteers: [],
   attendanceDrivers: [],
   attendanceDriversLoaded: false,
@@ -111,9 +223,10 @@ window.appState = {
   user: null,
   pendingDelete: null,
   dashboardChart: null,
-  statusChart: null,
   pmMap: null,
   pmMapMarkers: null,
+  pmMapMarkerById: {},
+  pmMapSearchResults: [],
   pmRouteMetrics: null,
   pmRouteLoadingKey: null,
   driveAccessToken: null,
@@ -128,6 +241,9 @@ window.appState = {
   drivePreviewUrl: null,
   driveLoaded: false,
   dashboardLoaded: false,
+  dashboardAuditLogs: [],
+  dashboardAuditLoaded: false,
+  dashboardSync: { sources: {}, errors: {}, lastRemoteSyncAt: null },
 };
 
 let deferredPrompt = null;
@@ -350,8 +466,8 @@ function getRoleAllowedPages(role) {
     [USER_ROLES.SUPER_ADMIN]: ["*"],
     [USER_ROLES.LOGISTICS]: ["*"],
     [USER_ROLES.ASLAP]: ["*"],
-    [USER_ROLES.NUTRITIONIST]: ["index.html", "barang.html", "stok.html", "menu.html", "referensi-menu.html", "limbah.html", "pm.html", "dokumen.html", "tentang.html"],
-    [USER_ROLES.ACCOUNTANT]: ["index.html", "barang.html", "master-barang.html", "stok.html", "limbah.html", "pm.html", "dokumen.html", "surat.html", "referensi-menu.html", "tentang.html"],
+    [USER_ROLES.NUTRITIONIST]: ["index.html", "barang.html", "stok.html", "menu.html", "referensi-menu.html", "limbah.html", "pm.html", "distribusi.html", "dokumen.html", "tentang.html"],
+    [USER_ROLES.ACCOUNTANT]: ["index.html", "barang.html", "master-barang.html", "stok.html", "limbah.html", "pm.html", "distribusi.html", "dokumen.html", "surat.html", "referensi-menu.html", "tentang.html"],
     [USER_ROLES.SCHOOL_PIC]: ["pic-sekolah.html"],
   };
   return pages[role] || [];
@@ -457,6 +573,97 @@ function hideAccessGate() {
   document.getElementById("accountAccessGate")?.classList.add("hidden");
 }
 
+function groupSidebarNavigation(nav) {
+  if (!nav) return;
+  const entries = [...nav.children].flatMap((child) => {
+    if (child.matches("a.nav-item") || child.id === "nav-absensi-group") return [child];
+    if (child.classList.contains("nav-section")) {
+      return [...child.children].filter((nested) => nested.matches("a.nav-item") || nested.id === "nav-absensi-group");
+    }
+    return [];
+  });
+  if (!entries.length) return;
+  const itemInfo = (item) => {
+    if (item.id === "nav-absensi-group") return { key: "absensi", section: "Program & Distribusi", order: 2 };
+    const link = item.matches("a") ? item : item.querySelector("a[href]");
+    const target = link ? new URL(link.href, location.href) : null;
+    const page = target?.pathname.split("/").pop() || "";
+    const operational = page === "barang.html" && target.searchParams.get("jenis") === "operasional";
+    const infoById = {
+      "nav-dashboard": ["dashboard", "Ringkasan", 0],
+      "nav-applications": ["applications", "Ringkasan", 1],
+      "nav-barang": [operational ? "operasional" : "barang", "Kelola Barang", operational ? 1 : 0],
+      "nav-operasional": ["operasional", "Kelola Barang", 1],
+      "nav-master-barang": ["master", "Kelola Barang", 2],
+      "nav-supplier": ["supplier", "Kelola Barang", 3],
+      "nav-menu": ["menu", "Operasional", 1],
+      "nav-referensi-menu": ["referensi", "Operasional", 2],
+      "nav-limbah": ["limbah", "Operasional", 3],
+      "nav-pm": ["pm", "Program & Distribusi", 0],
+      "nav-distribusi": ["distribusi", "Program & Distribusi", 1],
+      "nav-dokumen": ["dokumen", "Dokumen", 0],
+      "nav-surat": ["surat", "Dokumen", 1],
+      "nav-users": ["users", "Administrasi", 0],
+      "nav-setting": ["setting", "Administrasi", 1],
+      "nav-tentang": ["tentang", "Administrasi", 2],
+    }[item.id];
+    if (infoById) return { key: infoById[0], section: infoById[1], order: infoById[2], link, page, target };
+    const infoByPage = {
+      "index.html": [target?.searchParams.get("view") === "applications" ? "applications" : "dashboard", "Ringkasan", target?.searchParams.get("view") === "applications" ? 1 : 0],
+      "barang.html": [operational ? "operasional" : "barang", "Kelola Barang", operational ? 1 : 0],
+      "master-barang.html": ["master", "Kelola Barang", 2],
+      "supplier.html": ["supplier", "Kelola Barang", 3],
+      "stok.html": ["stok", "Operasional", 0],
+      "menu.html": ["menu", "Operasional", 1],
+      "referensi-menu.html": ["referensi", "Operasional", 2],
+      "limbah.html": ["limbah", "Operasional", 3],
+      "pm.html": ["pm", "Program & Distribusi", 0],
+      "distribusi.html": ["distribusi", "Program & Distribusi", 1],
+      "dokumen.html": ["dokumen", "Dokumen", 0],
+      "surat.html": ["surat", "Dokumen", 1],
+      "user.html": ["users", "Administrasi", 0],
+      "setting.html": ["setting", "Administrasi", 1],
+      "tentang.html": ["tentang", "Administrasi", 2],
+    }[page];
+    return infoByPage ? { key: infoByPage[0], section: infoByPage[1], order: infoByPage[2], link, page, target } : null;
+  };
+  const sectionOrder = ["Ringkasan", "Kelola Barang", "Operasional", "Program & Distribusi", "Dokumen", "Administrasi"];
+  const groupedItems = new Map(sectionOrder.map((label) => [label, []]));
+  entries.forEach((item) => {
+    const info = itemInfo(item);
+    if (!info) return;
+    if (info.link) {
+      const label = ({ dashboard: "Dashboard", applications: "Aplikasi", barang: "Kelola Barang", operasional: "Kelola Operasional", master: "Master Barang", supplier: "Data Supplier", stok: "Stok Barang", menu: "Menu & PO", referensi: "Referensi Menu MBG", limbah: "Limbah", pm: "Penerima Manfaat", distribusi: "Distribusi", dokumen: "Dokumen & LPJ", surat: "Surat Menyurat", users: "Pengguna", setting: "Setting", tentang: "Tentang" })[info.key];
+      const text = info.link.querySelector("span");
+      if (text && label) text.textContent = label;
+      const active = info.key === "applications"
+        ? location.pathname.endsWith("index.html") && new URLSearchParams(location.search).get("view") === "applications"
+        : info.key === "dashboard"
+          ? (location.pathname.endsWith("index.html") || !location.pathname.split("/").pop()) && new URLSearchParams(location.search).get("view") !== "applications"
+          : info.key === "operasional" ? isOperationalPage()
+            : info.key === "master" ? isMasterBarangPage()
+              : info.page === location.pathname.split("/").pop();
+      ["bg-sky-600", "text-white", "shadow-md", "shadow-sky-600/30"].forEach((className) => info.link.classList.toggle(className, active));
+      info.link.classList.toggle("hover:bg-slate-800", !active);
+      info.link.classList.toggle("hover:text-white", !active);
+    }
+    groupedItems.get(info.section)?.push({ item, order: info.order });
+  });
+  nav.replaceChildren();
+  sectionOrder.forEach((label, index) => {
+    const sectionItems = (groupedItems.get(label) || []).sort((a, b) => a.order - b.order).map(({ item }) => item);
+    if (!sectionItems.length) return;
+    const wrapper = document.createElement("div");
+    wrapper.className = "nav-section space-y-1";
+    const heading = document.createElement("p");
+    heading.className = `px-4 pb-1 ${index ? "pt-4" : "pt-1"} text-[9px] font-bold uppercase tracking-[.16em] text-slate-500`;
+    heading.textContent = label;
+    wrapper.append(heading, ...sectionItems);
+    wrapper.classList.toggle("hidden", sectionItems.every((item) => item.classList.contains("hidden")));
+    nav.appendChild(wrapper);
+  });
+}
+
 function updateRoleNavigation() {
   const role = window.appState.access?.role;
   const allowedPages = getRoleAllowedPages(role);
@@ -531,6 +738,29 @@ function updateRoleNavigation() {
     if (after?.parentElement === nav) after.after(group);
     else nav.appendChild(group);
   }
+  if (nav && !nav.querySelector("#nav-distribusi")) {
+    const link = document.createElement("a");
+    link.id = "nav-distribusi";
+    link.href = "./distribusi.html";
+    link.className = "nav-item flex items-center gap-3 rounded-xl px-4 py-3 transition-all duration-200 hover:bg-slate-800 hover:text-white";
+    link.innerHTML = '<i class="fa-solid fa-truck-fast w-5 text-center"></i><span>Distribusi</span>';
+    const anchor = nav.querySelector("#nav-pm");
+    if (anchor?.parentElement === nav) anchor.after(link);
+    else nav.appendChild(link);
+  }
+  const distributionLink = nav?.querySelector("#nav-distribusi");
+  const distributionActive = currentPage === "distribusi.html";
+  distributionLink?.classList.toggle("bg-sky-600", distributionActive);
+  distributionLink?.classList.toggle("text-white", distributionActive);
+  distributionLink?.classList.toggle("shadow-md", distributionActive);
+  distributionLink?.classList.toggle("shadow-sky-600/30", distributionActive);
+  distributionLink?.classList.toggle("hover:bg-slate-800", !distributionActive);
+  distributionLink?.classList.toggle("hover:text-white", !distributionActive);
+  const pmLink = nav?.querySelector("#nav-pm");
+  if (pmLink && distributionActive) {
+    pmLink.classList.remove("bg-sky-600", "text-white", "shadow-md", "shadow-sky-600/30");
+    pmLink.classList.add("hover:bg-slate-800", "hover:text-white");
+  }
   const activeAbsensiTab = new URLSearchParams(location.search).get("tab") || "relawan";
   nav?.querySelectorAll("[data-absensi-tab]").forEach((link) => {
     const active = currentPage === "absensi.html" && link.dataset.absensiTab === activeAbsensiTab;
@@ -594,6 +824,8 @@ function updateRoleNavigation() {
     const availableLinks = [...attendanceGroup.querySelectorAll("a.nav-item")].filter((link) => !link.classList.contains("hidden"));
     attendanceGroup.classList.toggle("hidden", availableLinks.length === 0);
   }
+  groupSidebarNavigation(nav);
+  renderApprovedStockModeSetting();
   const readOnly = role === USER_ROLES.NUTRITIONIST;
   if (role) {
     document.querySelectorAll('button[onclick="openModalPM()"]')
@@ -1362,6 +1594,7 @@ async function loadDriveFiles(accessToken = window.appState.driveAccessToken) {
   window.appState.driveLoaded = true;
   showDriveReconnectButton(false);
   renderDokumenTable();
+  renderDashboardOperationsPanels();
   updateDashboardMetrics();
 }
 
@@ -1782,7 +2015,93 @@ window.submitUploadDokumen = async function (event) {
   }
 };
 
+const DASHBOARD_SYNC_SOURCE_NAMES = ["barang", "supplier", "stok", "menu", "po", "limbah", "surat", "pm"];
+
+function renderDashboardSyncStatus() {
+  const badge = document.getElementById("dashboardSyncStatus");
+  if (!badge) return;
+  const icon = badge.querySelector("i");
+  const text = badge.querySelector("span");
+  const sync = window.appState.dashboardSync || { sources: {}, errors: {} };
+  let label = "Menyambungkan";
+  let title = "Menunggu koneksi Firestore";
+  let tone = "border-slate-200 bg-slate-50 text-slate-600";
+  let iconClass = "fa-solid fa-rotate fa-spin text-slate-400";
+  if (navigator.onLine === false) {
+    label = "Offline";
+    title = "Perangkat sedang offline; data terakhir yang tersedia tetap ditampilkan.";
+    tone = "border-amber-200 bg-amber-50 text-amber-800";
+    iconClass = "fa-solid fa-cloud-arrow-down text-amber-700";
+  } else if (Object.keys(sync.errors || {}).length) {
+    label = "Sync bermasalah";
+    title = Object.values(sync.errors).join(" · ");
+    tone = "border-rose-200 bg-rose-50 text-rose-700";
+    iconClass = "fa-solid fa-triangle-exclamation text-rose-600";
+  } else {
+    const sources = sync.sources || {};
+    const missing = DASHBOARD_SYNC_SOURCE_NAMES.some((name) => !sources[name]);
+    const fromCache = Object.values(sources).some((source) => source.fromCache);
+    if (sync.awaitingReconnect) {
+      label = "Menyambungkan";
+      title = "Perangkat kembali online; menunggu konfirmasi terbaru dari Firestore.";
+      tone = "border-sky-200 bg-sky-50 text-sky-700";
+      iconClass = "fa-solid fa-rotate fa-spin text-sky-700";
+    } else if (missing) {
+      label = "Memuat data";
+      title = "Menunggu data dashboard tersambung ke Firestore.";
+    } else if (fromCache) {
+      label = "Memeriksa server";
+      title = "Data cache tersedia; sedang memastikan versi terbaru dari Firestore.";
+      tone = "border-amber-200 bg-amber-50 text-amber-800";
+      iconClass = "fa-solid fa-arrows-rotate fa-spin text-amber-700";
+    } else {
+      const time = sync.lastRemoteSyncAt ? new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(sync.lastRemoteSyncAt) : "";
+      label = "Realtime aktif";
+      title = time ? `Listener Firestore aktif. Konfirmasi server terakhir pukul ${time}.` : "Listener Firestore aktif dan mengikuti perubahan data.";
+      tone = "border-emerald-200 bg-emerald-50 text-emerald-700";
+      iconClass = "fa-solid fa-circle-check text-emerald-700";
+    }
+  }
+  badge.className = `inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold ${tone}`;
+  badge.title = title;
+  if (icon) icon.className = iconClass;
+  if (text) text.textContent = label;
+}
+
+function recordDashboardSyncSnapshot(sourceName, snapshot) {
+  const sync = window.appState.dashboardSync || (window.appState.dashboardSync = { sources: {}, errors: {}, lastRemoteSyncAt: null });
+  const hasDataChanges = snapshot.docChanges({ includeMetadataChanges: false }).length > 0;
+  const metadataOnly = Boolean(sync.sources[sourceName]?.received && !hasDataChanges);
+  sync.sources[sourceName] = { received: true, fromCache: Boolean(snapshot.metadata?.fromCache), hasPendingWrites: Boolean(snapshot.metadata?.hasPendingWrites) };
+  delete sync.errors[sourceName];
+  if (!snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites) {
+    sync.lastRemoteSyncAt = new Date();
+    sync.awaitingReconnect = false;
+  }
+  renderDashboardSyncStatus();
+  return metadataOnly;
+}
+
+function recordDashboardSyncError(sourceName, error) {
+  const sync = window.appState.dashboardSync || (window.appState.dashboardSync = { sources: {}, errors: {}, lastRemoteSyncAt: null });
+  sync.errors[sourceName] = error?.code === "permission-denied" ? `Izin ${sourceName} ditolak` : `Data ${sourceName} gagal dimuat`;
+  renderDashboardSyncStatus();
+}
+
+function setupDashboardSyncStatus() {
+  if (window.dashboardSyncStatusSetup) return;
+  window.dashboardSyncStatusSetup = true;
+  window.addEventListener("offline", renderDashboardSyncStatus);
+  window.addEventListener("online", () => {
+    if (window.appState.dashboardSync) window.appState.dashboardSync.awaitingReconnect = true;
+    renderDashboardSyncStatus();
+  });
+  renderDashboardSyncStatus();
+}
+
 function setupFirestoreListeners() {
+  window.appState.dashboardSync = { sources: {}, errors: {}, lastRemoteSyncAt: null, awaitingReconnect: false };
+  renderDashboardSyncStatus();
   window.appState.barangLoaded = false;
   window.appState.inventoryLoaded = false;
   window.appState.suppliersLoaded = false;
@@ -1790,13 +2109,52 @@ function setupFirestoreListeners() {
   window.appState.pmsError = "";
   window.appState.pmDailyHistoryLoaded = false;
   window.appState.pmDailyHistoryError = "";
+  window.appState.schoolDeliveryRecordsLoaded = false;
+  window.appState.schoolDeliveryRecordsError = "";
   window.appState.suppliersError = "";
   window.appState.menusLoaded = false;
   window.appState.purchaseOrders = [];
-  window.appState.purchaseOrdersLoaded = !document.getElementById("menuTableBody");
+  window.appState.purchaseOrdersLoaded = !document.getElementById("menuTableBody") && !document.getElementById("dashboardActivityPanel");
   window.appState.purchaseOrdersError = "";
   window.appState.limbahLoaded = false;
   window.appState.sppLettersLoaded = false;
+  if (document.getElementById("driverDistributionPanel") || document.getElementById("adminBeritaAcaraPanel") || document.getElementById("distributionHistoryPanel")) {
+    onSnapshot(collection(db, "school_delivery_records"), (snapshot) => {
+      window.appState.schoolDeliveryRecords = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+      window.appState.schoolDeliveryRecordsLoaded = true;
+      window.appState.schoolDeliveryRecordsError = "";
+      window.renderSchoolDeliveryHistory?.();
+      renderAdminBeritaAcaraPanel();
+      renderAdminBeritaAcaraDashboardAlert();
+      renderDashboardOperationsPanels();
+      const modal = document.getElementById("driverDistributionModal");
+      if (modal?.dataset.driverId) window.openDriverDistribution?.(modal.dataset.driverId, modal.dataset.date || getLocalDateString());
+    }, (error) => {
+      console.warn("Status berita acara harian gagal dimuat:", error);
+      window.appState.schoolDeliveryRecords = [];
+      window.appState.schoolDeliveryRecordsLoaded = true;
+      window.appState.schoolDeliveryRecordsError = error.code === "permission-denied"
+        ? "Akses status berita acara ditolak oleh Firestore Rules."
+        : "Status berita acara belum dapat dimuat.";
+      window.renderSchoolDeliveryHistory?.();
+      renderAdminBeritaAcaraPanel();
+      renderAdminBeritaAcaraDashboardAlert();
+      renderDashboardOperationsPanels();
+    });
+  }
+  if (document.getElementById("dashboardTaskCenter")) {
+    window.appState.dashboardAuditLoaded = false;
+    onSnapshot(query(collection(db, "audit_logs"), orderBy("createdAt", "desc"), limit(30)), (snapshot) => {
+      window.appState.dashboardAuditLogs = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+      window.appState.dashboardAuditLoaded = true;
+      renderDashboardAuditModal();
+    }, (error) => {
+      console.warn("Jejak perubahan gagal dimuat:", error);
+      window.appState.dashboardAuditLogs = [];
+      window.appState.dashboardAuditLoaded = true;
+      renderDashboardAuditModal();
+    });
+  }
   renderMasterBarangTable();
   renderBarangTable();
   renderSupplierTable();
@@ -1832,6 +2190,7 @@ function setupFirestoreListeners() {
           if (!window.appState.attendanceCollectionsLoaded.includes(collectionName)) window.appState.attendanceCollectionsLoaded.push(collectionName);
           window.appState.attendanceLoaded = attendanceCollections.every(([name]) => window.appState.attendanceCollectionsLoaded.includes(name));
           window.renderAbsensiPage?.();
+          renderDashboardOperationsPanels();
         },
         (error) => {
           console.warn(`Absensi ${collectionName} gagal dimuat:`, error);
@@ -1842,6 +2201,7 @@ function setupFirestoreListeners() {
             ? "Akses data absensi ditolak. Periksa aturan Firestore attendance_."
             : "Data absensi gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
           window.renderAbsensiPage?.();
+          renderDashboardOperationsPanels();
         },
       );
     });
@@ -1849,11 +2209,13 @@ function setupFirestoreListeners() {
       window.appState.attendanceReplacements = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
       window.appState.attendanceReplacementLoadError = "";
       window.appState.attendanceReplacementsLoaded = true;
+      renderDashboardOperationsPanels();
       window.renderAbsensiPage?.();
     }, (error) => {
       console.warn("Data penggantian absensi gagal dimuat:", error);
       window.appState.attendanceReplacements = [];
       window.appState.attendanceReplacementsLoaded = true;
+      renderDashboardOperationsPanels();
       window.appState.attendanceReplacementLoadError = error.code === "permission-denied" ? "Izin melihat data penggantian ditolak oleh Firestore Rules." : "Data penggantian belum dapat dimuat.";
       window.renderAbsensiPage?.();
     });
@@ -1904,7 +2266,7 @@ function setupFirestoreListeners() {
         const settings = snapshot.data();
         window.appState.kitchenSettings = settings;
         try {
-          localStorage.setItem("mbgKitchenSettings", JSON.stringify(settings));
+          localStorage.setItem(window.getKitchenSettingsStorageKey(), JSON.stringify(settings));
         } catch {}
         window.dispatchEvent(new Event("mbg-kitchen-settings-updated"));
         return;
@@ -1913,7 +2275,7 @@ function setupFirestoreListeners() {
       // Migrate existing per-device settings once if the shared document does not exist yet.
       try {
         const cached = JSON.parse(
-          localStorage.getItem("mbgKitchenSettings") || "{}",
+          localStorage.getItem(window.getKitchenSettingsStorageKey()) || "{}",
         );
         const hasSavedValues = Object.entries(cached).some(
           ([key, value]) =>
@@ -2028,7 +2390,9 @@ function setupFirestoreListeners() {
   }
   onSnapshot(
     collection(db, "mbg_items"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("barang", snapshot)) return;
       const items = [];
       snapshot.forEach((itemDoc) => {
         if (legacyDummyBarangIds.has(itemDoc.id)) {
@@ -2049,6 +2413,7 @@ function setupFirestoreListeners() {
       updateDashboardMetrics();
     },
     (err) => {
+      recordDashboardSyncError("barang", err);
       console.warn("Firestore listener warning:", err);
       window.appState.barang = [];
       window.appState.barangLoaded = true;
@@ -2086,6 +2451,7 @@ function setupFirestoreListeners() {
         const sppFormModal = document.getElementById("sppFormModal");
         if (sppFormModal && !sppFormModal.classList.contains("hidden"))
           window.loadSppDatabaseProductPhotos?.();
+        renderDashboardOperationsPanels();
       },
       (error) => {
         console.warn("Operational items listener warning:", error);
@@ -2099,13 +2465,16 @@ function setupFirestoreListeners() {
         renderBarangTable();
         renderAdminArrivalPage();
         window.refreshSppDatabaseOptions?.();
+        renderDashboardOperationsPanels();
       },
     );
   }
 
   onSnapshot(
     collection(db, "suppliers"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("supplier", snapshot)) return;
       const items = [];
       snapshot.forEach((doc) => items.push({ id: doc.id, ...doc.data() }));
       window.appState.suppliers = items;
@@ -2119,6 +2488,7 @@ function setupFirestoreListeners() {
       updateDashboardMetrics();
     },
     (err) => {
+      recordDashboardSyncError("supplier", err);
       console.warn("Supplier Firestore listener warning:", err);
       window.appState.suppliers = [];
       window.appState.suppliersLoaded = true;
@@ -2137,7 +2507,9 @@ function setupFirestoreListeners() {
 
   onSnapshot(
     collection(db, "inventory_items"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("stok", snapshot)) return;
       window.appState.inventoryItems = snapshot.docs.map((itemDoc) => ({
         id: itemDoc.id,
         ...itemDoc.data(),
@@ -2146,20 +2518,25 @@ function setupFirestoreListeners() {
       renderStockTable();
       renderAdminPwaStock();
       renderAdminPwaDashboard();
+      renderDashboardOperationsPanels();
     },
     (error) => {
+      recordDashboardSyncError("stok", error);
       console.warn("Inventory listener warning:", error);
       window.appState.inventoryItems = [];
       window.appState.inventoryLoaded = true;
       renderStockTable();
       renderAdminPwaStock();
       renderAdminPwaDashboard();
+      renderDashboardOperationsPanels();
     },
   );
 
   onSnapshot(
     collection(db, "menus"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("menu", snapshot)) return;
       window.appState.menus = snapshot.docs.map((menuDoc) => ({
         id: menuDoc.id,
         ...menuDoc.data(),
@@ -2167,21 +2544,26 @@ function setupFirestoreListeners() {
       window.appState.menusLoaded = true;
       renderMenuTable();
       renderAdminPosterPanel();
+      renderDashboardOperationsPanels();
     },
     (err) => {
+      recordDashboardSyncError("menu", err);
       console.warn("Menu Firestore listener warning:", err);
       window.appState.menus = [];
       window.appState.menusLoaded = true;
       renderMenuTable();
       renderAdminPosterPanel();
+      renderDashboardOperationsPanels();
       showToast("Data menu gagal dimuat dari Firebase", "error");
     },
   );
 
-  if (document.getElementById("menuTableBody")) {
+  if (document.getElementById("menuTableBody") || document.getElementById("dashboardActivityPanel")) {
     onSnapshot(
       collection(db, "purchase_orders"),
+      { includeMetadataChanges: true },
       (snapshot) => {
+        if (recordDashboardSyncSnapshot("po", snapshot)) return;
         window.appState.purchaseOrders = snapshot.docs.map((orderDoc) => ({
           id: orderDoc.id,
           ...orderDoc.data(),
@@ -2189,8 +2571,10 @@ function setupFirestoreListeners() {
         window.appState.purchaseOrdersLoaded = true;
         window.appState.purchaseOrdersError = "";
         renderMenuTable();
+        renderDashboardOperationsPanels();
       },
       (error) => {
+        recordDashboardSyncError("po", error);
         console.warn("Purchase order listener warning:", error);
         window.appState.purchaseOrders = [];
         window.appState.purchaseOrdersLoaded = true;
@@ -2199,6 +2583,7 @@ function setupFirestoreListeners() {
             ? "Akses rincian PO ditolak. Periksa aturan Firestore purchase_orders."
             : "Rincian PO gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
         renderMenuTable();
+        renderDashboardOperationsPanels();
         showToast(window.appState.purchaseOrdersError, "error");
       },
     );
@@ -2206,26 +2591,33 @@ function setupFirestoreListeners() {
 
   onSnapshot(
     collection(db, "limbah"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("limbah", snapshot)) return;
       window.appState.limbah = snapshot.docs.map((limbahDoc) => ({
         id: limbahDoc.id,
         ...limbahDoc.data(),
       }));
       window.appState.limbahLoaded = true;
       renderLimbahTable();
+      renderDashboardOperationsPanels();
     },
     (error) => {
+      recordDashboardSyncError("limbah", error);
       console.warn("Limbah Firestore listener warning:", error);
       window.appState.limbah = [];
       window.appState.limbahLoaded = true;
       renderLimbahTable();
+      renderDashboardOperationsPanels();
       showToast("Data limbah gagal dimuat dari Firebase", "error");
     },
   );
 
   onSnapshot(
     collection(db, "payment_letters"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("surat", snapshot)) return;
       window.appState.sppLetters = snapshot.docs
         .filter(
           (letterDoc) => !letterDoc.id.startsWith("__spp_sequence_"),
@@ -2237,18 +2629,23 @@ function setupFirestoreListeners() {
       window.appState.sppLettersLoaded = true;
       window.updateSppLetterNumberPreview?.();
       renderSppLetters();
+      renderDashboardOperationsPanels();
     },
     (error) => {
+      recordDashboardSyncError("surat", error);
       console.warn("Payment letter Firestore listener warning:", error);
       window.appState.sppLetters = [];
       window.appState.sppLettersLoaded = true;
       renderSppLetters(error);
+      renderDashboardOperationsPanels();
     },
   );
 
   onSnapshot(
     collection(db, "pms"),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      if (recordDashboardSyncSnapshot("pm", snapshot)) return;
       const items = [];
       snapshot.forEach((doc) => items.push({ id: doc.id, ...doc.data() }));
       window.appState.pms = items;
@@ -2264,6 +2661,7 @@ function setupFirestoreListeners() {
       renderDriverDistributionDashboard();
     },
     (error) => {
+      recordDashboardSyncError("pm", error);
       console.warn("PM Firestore listener warning:", error);
       window.appState.pms = [];
       window.appState.pmsLoaded = true;
@@ -2293,9 +2691,14 @@ function setupFirestoreListeners() {
       syncPMSchoolIncentiveHistory();
       renderPMHistory();
       renderPMCards();
+      renderAdminBeritaAcaraPanel();
+      renderAdminBeritaAcaraDashboardAlert();
+      renderAdminPwaDashboard();
       renderMenuPMSummary();
       updateDashboardProcurementSummary();
       window.updatePurchaseOrderPMValues?.();
+      window.renderSchoolDeliveryHistory?.();
+      renderDashboardOperationsPanels();
     },
     (error) => {
       console.warn("PM daily history listener warning:", error);
@@ -2306,9 +2709,13 @@ function setupFirestoreListeners() {
           ? "Akses rekap PM ditolak. Periksa aturan Firestore pm_daily_history."
           : "Rekap PM gagal dimuat. Periksa koneksi lalu muat ulang halaman.";
       renderPMHistory(error);
+      renderAdminBeritaAcaraPanel();
+      renderAdminBeritaAcaraDashboardAlert();
       renderMenuPMSummary();
       updateDashboardProcurementSummary();
       window.updatePurchaseOrderPMValues?.();
+      window.renderSchoolDeliveryHistory?.();
+      renderDashboardOperationsPanels();
     },
   );
 }
@@ -2454,7 +2861,143 @@ async function ensureInventorySeededFromPlanningItems(items) {
   }
 }
 
-auth.onAuthStateChanged((user) => {
+function createTenantFirebaseServices(config) {
+  if (!config || typeof config !== "object") throw new Error("Konfigurasi Firebase tenant belum tersedia.");
+  const required = ["apiKey", "authDomain", "projectId", "appId"];
+  if (required.some((key) => !String(config[key] || "").trim()))
+    throw new Error("Konfigurasi Firebase tenant belum lengkap. Minta admin memeriksa Firebase tenant.");
+  if (!/^[a-z0-9-]+$/.test(String(config.projectId)))
+    throw new Error("Project ID Firebase tenant tidak valid.");
+  const appName = `mbg-tenant-${config.projectId}`;
+  const tenantApp = getApps().find((candidate) => candidate.name === appName)
+    || initializeApp({
+      apiKey: config.apiKey,
+      authDomain: config.authDomain,
+      projectId: config.projectId,
+      ...(config.storageBucket ? { storageBucket: config.storageBucket } : {}),
+      ...(config.messagingSenderId ? { messagingSenderId: config.messagingSenderId } : {}),
+      appId: config.appId,
+      ...(config.measurementId ? { measurementId: config.measurementId } : {}),
+    }, appName);
+  const tenantProvider = new GoogleAuthProvider();
+  tenantProvider.addScope("https://www.googleapis.com/auth/drive");
+  return { app: tenantApp, db: getFirestore(tenantApp), auth: getAuth(tenantApp), provider: tenantProvider };
+}
+
+function tenantAccountReady(account) {
+  const expiryValue = account?.websiteExpiresAt || account?.premiumExpiresAt;
+  const expiry = expiryValue?.toDate?.() || (expiryValue ? new Date(expiryValue) : null);
+  const withinValidity = !expiry || (!Number.isNaN(expiry.getTime()) && expiry.getTime() > Date.now());
+  const config = account?.tenantFirebaseConfig;
+  const firebaseStatus = account?.tenantFirebaseStatus || (config?.projectId ? "active" : "not_configured");
+  return account?.active === true
+    && account?.plan === "premium"
+    && account?.hostingStatus === "ready"
+    && firebaseStatus === "active"
+    && withinValidity
+    && Boolean(config?.apiKey && config?.authDomain && config?.projectId && config?.appId);
+}
+
+function tenantAccountUnavailableState(account) {
+  const expiryValue = account?.websiteExpiresAt || account?.premiumExpiresAt;
+  const expiry = expiryValue?.toDate?.() || (expiryValue ? new Date(expiryValue) : null);
+  if (expiry && !Number.isNaN(expiry.getTime()) && expiry.getTime() <= Date.now()) {
+    return {
+      title: "Masa berlaku website berakhir",
+      message: `Masa berlaku website berakhir pada ${new Intl.DateTimeFormat("id-ID", { dateStyle: "long" }).format(expiry)}. Hubungi admin untuk memperpanjang layanan.`,
+      icon: "fa-calendar-xmark",
+    };
+  }
+  if (account?.active !== true) return { title: "Akses website dinonaktifkan", message: "Akun website ini sedang dinonaktifkan. Hubungi admin untuk bantuan.", icon: "fa-user-lock" };
+  if (account?.plan !== "premium") return { title: "Paket Premium diperlukan", message: "Akun ini memerlukan paket Premium untuk membuka aplikasi pengelolaan.", icon: "fa-gem" };
+  if (account?.hostingStatus !== "ready") return { title: "Website masih disiapkan", message: "Admin masih perlu menyelesaikan persiapan website sebelum aplikasi dapat dibuka.", icon: "fa-globe" };
+  const config = account?.tenantFirebaseConfig;
+  const firebaseStatus = account?.tenantFirebaseStatus || (config?.projectId ? "active" : "not_configured");
+  if (firebaseStatus !== "active") return { title: "Database website belum aktif", message: "Status Firebase website belum aktif. Hubungi admin untuk memeriksa konfigurasi database.", icon: "fa-database" };
+  return { title: "Konfigurasi database belum lengkap", message: "Konfigurasi Firebase website belum lengkap. Hubungi admin untuk menyelesaikan pengaturan database.", icon: "fa-database" };
+}
+
+function renderTenantSetupGate(message, title = "Database website belum siap", icon = "fa-database") {
+  renderAccessGate({ denied: true });
+  const gate = document.getElementById("accountAccessGate");
+  if (!gate) return;
+  gate.innerHTML = `<section class="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl"><div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700"><i class="fa-solid ${escapeHtml(icon)} text-xl"></i></div><h1 class="text-lg font-bold text-slate-800">${escapeHtml(title)}</h1><p class="mt-2 text-sm leading-6 text-slate-500">${escapeHtml(message)}</p><a href="./landing-page/console.html?view=website" class="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-sm font-semibold text-white hover:bg-sky-700">Lihat status website</a></section>`;
+}
+
+function renderTenantAccountUnavailable(account) {
+  const state = tenantAccountUnavailableState(account);
+  renderTenantSetupGate(state.message, state.title, state.icon);
+}
+
+function configurePrimaryFirebase() {
+  activeFirebaseMode = "primary";
+  activeTenantAccount = null;
+  db = primaryDb;
+  auth = primaryAuth;
+  googleProvider = primaryGoogleProvider;
+  window.firebaseConfigInfo = { ...firebaseConfig };
+  try { localStorage.removeItem("mbgTenantFirebaseConfig"); } catch {}
+  window.dispatchEvent(new Event("mbg-firebase-context-ready"));
+}
+
+function configureTenantFirebase(account) {
+  const services = createTenantFirebaseServices(account.tenantFirebaseConfig);
+  activeFirebaseMode = "tenant";
+  activeTenantAccount = account;
+  db = services.db;
+  auth = services.auth;
+  googleProvider = services.provider;
+  window.firebaseConfigInfo = { ...account.tenantFirebaseConfig };
+  try { localStorage.setItem("mbgTenantFirebaseConfig", JSON.stringify(account.tenantFirebaseConfig)); } catch {}
+  window.dispatchEvent(new Event("mbg-firebase-context-ready"));
+  return services;
+}
+
+function bindActiveAuth(authInstance) {
+  activeAuthUnsubscribe?.();
+  auth = authInstance;
+  activeAuthUnsubscribe = authInstance.onAuthStateChanged(handleActiveAuthState);
+}
+
+async function centralAccountFor(user) {
+  if (!user?.email) return null;
+  const accountSnapshot = await getDoc(doc(controlDb, controlAccountCollection, normalizeAccountEmail(user.email)));
+  return accountSnapshot.exists() ? { id: accountSnapshot.id, ...accountSnapshot.data() } : null;
+}
+
+async function bootstrapFirebaseRouting() {
+  const controlUser = await new Promise((resolve) => {
+    let unsubscribe = () => {};
+    unsubscribe = controlAuth.onAuthStateChanged((user) => {
+      unsubscribe();
+      resolve(user);
+    }, () => resolve(null));
+  });
+  if (controlUser) {
+    try {
+      const account = await centralAccountFor(controlUser);
+      if (account?.role === "customer") {
+        if (!tenantAccountReady(account)) {
+          pendingTenantAccount = account;
+          activeFirebaseMode = "tenant_pending";
+          renderTenantAccountUnavailable(account);
+          return;
+        }
+        const services = configureTenantFirebase(account);
+        bindActiveAuth(services.auth);
+        return;
+      }
+    } catch (error) {
+      console.error("Gagal memeriksa konfigurasi tenant:", error);
+      renderTenantSetupGate("Data akun atau konfigurasi database tenant belum dapat dibaca. Periksa koneksi dan Firestore Rules landing page.");
+      return;
+    }
+  }
+  configurePrimaryFirebase();
+  bindActiveAuth(primaryAuth);
+}
+
+function handleActiveAuthState(user) {
   const validationId = ++authValidationVersion;
   if (!user) {
     accountMonitorUnsubscribe?.();
@@ -2496,6 +3039,8 @@ auth.onAuthStateChanged((user) => {
       }
       window.appState.user = user;
       window.appState.access = access;
+      window.appState.user.role = access.role;
+      window.appState.user.displayName = access.displayName || access.name || user.displayName || user.email;
       if (access.role === USER_ROLES.VOLUNTEER) {
         window.location.replace("./absensi-relawan.html");
         return;
@@ -2526,6 +3071,7 @@ auth.onAuthStateChanged((user) => {
                   email: normalizeAccountEmail(user.email),
                   ...accountDoc.data(),
                 };
+                renderDashboardAccountStatus();
                 renderAuthHeader();
                 updateRoleNavigation();
                 if (!canUseCurrentPage(window.appState.access.role))
@@ -2555,7 +3101,7 @@ auth.onAuthStateChanged((user) => {
         firestoreListenersStarted = true;
         setupFirestoreListeners();
       }
-      if (isSuperAdmin() && document.getElementById("usersTableBody"))
+      if (isSuperAdmin() && (document.getElementById("usersTableBody") || document.getElementById("dashboardTaskCenter")))
         setupUsersListener();
       window.appState.driveAccessToken = readDriveToken(user.uid);
       if (document.getElementById("driveStorageStatus")) {
@@ -2588,15 +3134,61 @@ auth.onAuthStateChanged((user) => {
       );
       await signOut(auth);
     });
+}
+
+bootstrapFirebaseRouting().catch((error) => {
+  console.error("Firebase tenant routing gagal dimulai:", error);
+  configurePrimaryFirebase();
+  bindActiveAuth(primaryAuth);
 });
 
 window.handleLoginClick = async function () {
   try {
     setDriveLoadingState(true, "Menyambungkan akun Google dan Drive...");
-    const currentUser = auth.currentUser;
-    const result = currentUser
-      ? null
-      : await signInWithPopup(auth, googleProvider);
+    let currentUser = auth.currentUser;
+    let result = null;
+    if (!currentUser && activeFirebaseMode === "primary" && !controlAuth.currentUser) {
+      const controlResult = await signInWithPopup(controlAuth, controlGoogleProvider);
+      const controlAccount = await centralAccountFor(controlResult.user);
+      const googleCredential = GoogleAuthProvider.credentialFromResult(controlResult);
+      if (controlAccount?.role === "customer") {
+        if (!tenantAccountReady(controlAccount)) {
+          pendingTenantAccount = controlAccount;
+          activeFirebaseMode = "tenant_pending";
+          renderTenantAccountUnavailable(controlAccount);
+          return;
+        }
+        pendingTenantAccount = null;
+        const tenantServices = configureTenantFirebase(controlAccount);
+        bindActiveAuth(tenantServices.auth);
+        try {
+          result = googleCredential
+            ? await signInWithCredential(tenantServices.auth, googleCredential)
+            : await signInWithPopup(tenantServices.auth, tenantServices.provider);
+        } catch (credentialError) {
+          console.warn("Login tenant dengan sesi Google yang sama gagal; membuka login tenant:", credentialError);
+          result = await signInWithPopup(tenantServices.auth, tenantServices.provider);
+        }
+      } else {
+        try {
+          result = googleCredential
+            ? await signInWithCredential(primaryAuth, googleCredential)
+            : await signInWithPopup(primaryAuth, primaryGoogleProvider);
+        } catch (credentialError) {
+          console.warn("Login Firebase utama dengan sesi Google yang sama gagal:", credentialError);
+          result = await signInWithPopup(primaryAuth, primaryGoogleProvider);
+        }
+      }
+    } else if (!currentUser) {
+      if (activeFirebaseMode === "tenant_pending") {
+        renderTenantSetupGate(pendingTenantAccount?.plan !== "premium"
+          ? "Paket Premium dan konfigurasi database tenant diperlukan untuk membuka aplikasi."
+          : "Admin perlu menyelesaikan konfigurasi Firebase tenant dan menandai website siap terlebih dahulu.");
+        return;
+      }
+      result = await signInWithPopup(auth, googleProvider);
+    }
+    currentUser = auth.currentUser;
     const user = currentUser || result.user;
     const accountAccess = await getAccountAccess(user.email);
     if (
@@ -2659,7 +3251,9 @@ window.handleLoginClick = async function () {
 };
 
 window.handleLogoutClick = async function () {
-  await signOut(auth);
+  await Promise.all([...new Set([auth, primaryAuth, controlAuth])].map((authInstance) =>
+    authInstance.currentUser ? signOut(authInstance).catch((error) => console.warn("Sesi Firebase gagal keluar:", error)) : Promise.resolve(),
+  ));
   clearDriveToken();
   showToast("Anda telah keluar dari akun", "info");
 };
@@ -2676,6 +3270,7 @@ document.addEventListener("click", (event) => {
 
 function renderAuthHeader() {
   const container = document.getElementById("authContainer");
+  renderDashboardAccountStatus();
   if (!container) return;
   const user = window.appState.user;
 
@@ -2701,6 +3296,84 @@ function renderAuthHeader() {
       </button>
     `;
   }
+}
+
+let dashboardAccountStatusRequest = 0;
+
+async function renderDashboardAccountStatus() {
+  const status = document.getElementById("dashboardAccountStatus");
+  const expiryLabel = document.getElementById("dashboardAccountExpiry");
+  const planLabel = document.getElementById("dashboardAccountPlan");
+  if (!status || !expiryLabel || !planLabel) return;
+  const requestId = ++dashboardAccountStatusRequest;
+  let account = activeTenantAccount || null;
+  const firebaseAppId = String(window.firebaseConfigInfo?.appId || "").trim();
+  if (!account) {
+    try {
+      const projectId = String(window.firebaseConfigInfo?.projectId || "").trim();
+      const centralUser = controlAuth.currentUser;
+      if (centralUser?.email) {
+        const ownAccount = await centralAccountFor(centralUser);
+        if (ownAccount?.role === "customer" && (ownAccount.tenantFirebaseAppId === firebaseAppId || ownAccount.tenantFirebaseConfig?.appId === firebaseAppId)) account = ownAccount;
+      }
+      if (!account && firebaseAppId && controlAuth.currentUser) {
+        const linkedAccounts = await getDocs(query(
+          collection(controlDb, controlAccountCollection),
+          where("tenantFirebaseAppId", "==", firebaseAppId),
+          limit(1),
+        ));
+        if (!linkedAccounts.empty) {
+          const accountDoc = linkedAccounts.docs[0];
+          account = { id: accountDoc.id, ...accountDoc.data() };
+        }
+      }
+      if (!account && firebaseAppId && controlAuth.currentUser) {
+        const legacyLinkedAccounts = await getDocs(query(
+          collection(controlDb, controlAccountCollection),
+          where("tenantFirebaseConfig.appId", "==", firebaseAppId),
+          limit(1),
+        ));
+        if (!legacyLinkedAccounts.empty) {
+          const accountDoc = legacyLinkedAccounts.docs[0];
+          account = { id: accountDoc.id, ...accountDoc.data() };
+        }
+      }
+      if (!account && projectId && controlAuth.currentUser) {
+        const linkedAccounts = await getDocs(query(
+          collection(controlDb, controlAccountCollection),
+          where("tenantProjectId", "==", projectId),
+          limit(1),
+        ));
+        if (!linkedAccounts.empty) {
+          const accountDoc = linkedAccounts.docs[0];
+          account = { id: accountDoc.id, ...accountDoc.data() };
+        }
+      }
+    } catch (error) {
+      console.warn("Status akun pusat belum dapat dimuat:", error);
+    }
+  }
+  if (requestId !== dashboardAccountStatusRequest) return;
+  account ||= window.appState.access || {};
+  const isActive = account.active === true;
+  status.textContent = isActive ? "Aktif" : "Tidak aktif";
+  status.className = `rounded-full px-2.5 py-1 text-[10px] font-bold ${isActive ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`;
+
+  const expiryValue = account.websiteExpiresAt || account.premiumExpiresAt || account.expiresAt || "";
+  const expiry = expiryValue?.toDate?.() || (expiryValue ? new Date(expiryValue) : null);
+  if (expiry && !Number.isNaN(expiry.getTime())) {
+    expiryLabel.textContent = new Intl.DateTimeFormat("id-ID", { dateStyle: "long" }).format(expiry);
+    expiryLabel.className = `text-right text-xs font-bold ${expiry.getTime() <= Date.now() ? "text-rose-700" : "text-slate-800"}`;
+  } else {
+    expiryLabel.textContent = "Tidak ditentukan";
+    expiryLabel.className = "text-right text-xs font-bold text-slate-500";
+  }
+  const plan = account.plan === "premium" ? "Premium" : account.plan ? String(account.plan).replaceAll("_", " ") : "Paket internal";
+  const identity = account.displayName || account.email
+    ? `${account.displayName || account.email} · ${plan}`
+    : `${plan} · ${getRoleLabel(account.role)}`;
+  const linkedAppId = String(account.tenantFirebaseAppId || account.tenantFirebaseConfig?.appId || (activeTenantAccount ? firebaseAppId : "")).trim();
+  planLabel.innerHTML = `${escapeHtml(identity)}${linkedAppId ? `<span class="mt-1 block break-all font-normal text-slate-400">Firebase ID: ${escapeHtml(linkedAppId)}</span>` : ""}`;
 }
 
 function renderFirebaseInfo() {
@@ -2751,7 +3424,325 @@ function renderGoogleDriveInfo() {
     .join("");
 }
 
+function getDashboardActivityDate(value) {
+  if (!value) return null;
+  let date = null;
+  if (value instanceof Date) date = value;
+  else if (typeof value?.toDate === "function") date = value.toDate();
+  else if (typeof value?.seconds === "number") date = new Date(value.seconds * 1000);
+  else date = new Date(value);
+  return date instanceof Date && Number.isFinite(date.getTime()) ? date : null;
+}
+
+function getDashboardRecordActivityDate(item, fallbackDate) {
+  const keys = ["updatedAt", "createdAt", "modifiedTime", "recordedAt", "timestamp", "date", "tanggal", "workDate"];
+  for (const key of keys) {
+    const date = getDashboardActivityDate(item?.[key]);
+    if (date) return date;
+  }
+  return fallbackDate || null;
+}
+
+function getDashboardActivityActor(item) {
+  const candidate = item?.updatedByName || item?.updatedByEmail || item?.updatedBy || item?.approvedByName || item?.approvedByEmail || item?.approvedBy || item?.createdByName || item?.createdByEmail || item?.createdBy || item?.receivedByName || item?.receivedBy || item?.recordedByName || item?.recordedBy || item?.operatorName || item?.operator || item?.userName || item?.userEmail || item?.actorName || item?.actor || item?.performedBy;
+  if (!candidate) return "Pelaku belum tercatat";
+  if (typeof candidate === "object") {
+    const label = candidate.displayName || candidate.name || candidate.email || candidate.uid;
+    return label ? String(label) : "Pelaku belum tercatat";
+  }
+  const value = String(candidate).trim();
+  const currentUser = window.appState.user;
+  if (currentUser && [currentUser.uid, currentUser.email].filter(Boolean).some((entry) => String(entry).toLowerCase() === value.toLowerCase())) {
+    return currentUser.displayName || currentUser.email || "Pengguna saat ini";
+  }
+  const matchedUser = (window.appState.users || []).find((user) => [user.id, user.uid, user.authUid, user.email].filter(Boolean).some((entry) => String(entry).toLowerCase() === value.toLowerCase()));
+  if (matchedUser) return matchedUser.displayName || matchedUser.name || matchedUser.email || matchedUser.id;
+  return value.includes("@") ? value : `Akun ${value.slice(0, 8)}`;
+}
+
+function getDashboardEntityLabel(value, fallback = "Data belum diisi") {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (value && typeof value === "object") return String(value.nama || value.name || value.supplierName || value.title || value.label || fallback);
+  return fallback;
+}
+
+function getDashboardTaskAssigneeNames(roles = []) {
+  if (!window.appState.usersLoaded) return "";
+  const matchingUsers = (window.appState.users || []).filter((user) => user.active !== false && roles.includes(user.role));
+  const knownNames = matchingUsers
+    .map((user) => String(user.displayName || user.name || user.driverName || "").trim())
+    .filter((name) => name && !name.includes("@"));
+  const currentUser = window.appState.user;
+  if (currentUser && roles.includes(window.appState.access?.role)) {
+    const currentName = String(currentUser.displayName || currentUser.name || "").trim();
+    if (currentName && !currentName.includes("@")) knownNames.push(currentName);
+  }
+  const names = [...new Set(knownNames)].slice(0, 3).join(", ");
+  return names || "Nama belum diisi";
+}
+
+function getDashboardTaskAssignee(roles = []) {
+  const roleLabels = roles.map((role) => getRoleLabel(role));
+  const names = getDashboardTaskAssigneeNames(roles);
+  const roleLabel = roleLabels.join(" / ") || "Admin aplikasi";
+  return names ? `${roleLabel} (${names})` : roleLabel;
+}
+
+let dashboardActivityExpanded = false;
+
+window.toggleDashboardActivityExpanded = function () {
+  dashboardActivityExpanded = !dashboardActivityExpanded;
+  renderDashboardOperationsPanels();
+};
+
+function renderDashboardOperationsPanels() {
+  const taskList = document.getElementById("dashboardTaskList");
+  const activityList = document.getElementById("dashboardActivityList");
+  if (!taskList || !activityList) return;
+
+  const state = window.appState;
+  const tasks = [];
+  const addTask = (task, roles, assignee = "") => {
+    const names = getDashboardTaskAssigneeNames(roles);
+    const assigneeLabel = assignee ? (names ? `${assignee} (${names})` : assignee) : getDashboardTaskAssignee(roles);
+    tasks.push({ ...task, assignee: assigneeLabel, statusLabel: task.tone === "rose" ? "Penting" : task.tone === "sky" ? "Menunggu" : "Perlu tindakan" });
+  };
+  if (state.barangLoaded) {
+    const goods = [...state.barang, ...(state.barangOperasionalLoaded ? state.barangOperasional || [] : [])];
+    const pendingAdmin = goods.filter((item) => (item.statusAdmin || "Pending") === "Pending");
+    if (pendingAdmin.length) addTask({ title: "Barang belum dikonfirmasi Admin", detail: `${pendingAdmin.length} barang menunggu konfirmasi penerimaan Admin.`, count: pendingAdmin.length, href: "./barang.html", icon: "fa-boxes-stacked", tone: "amber" }, [USER_ROLES.LOGISTICS]);
+    const pendingAccountant = goods.filter((item) => item.statusAdmin === "ACC" && item.statusSuperAdmin !== "ACC");
+    if (pendingAccountant.length) addTask({ title: "Barang belum diverifikasi Akuntan", detail: `${pendingAccountant.length} barang yang sudah dikonfirmasi Admin menunggu verifikasi Akuntan.`, count: pendingAccountant.length, href: "./barang.html", icon: "fa-file-circle-check", tone: "sky" }, [USER_ROLES.ACCOUNTANT]);
+  }
+  if (state.inventoryLoaded) {
+    const lowStock = getLowStockInventoryItems();
+    if (lowStock.length) {
+      const names = lowStock.slice(0, 2).map((item) => item.nama || item.name || "Barang").join(", ");
+      addTask({ title: "Stok perlu diperiksa", detail: `${lowStock.length} barang menyentuh batas minimum${names ? `: ${names}${lowStock.length > 2 ? ", dan lainnya" : ""}` : ""}.`, count: lowStock.length, href: "./stok.html", icon: "fa-bell", tone: "rose" }, [USER_ROLES.LOGISTICS, USER_ROLES.ASLAP]);
+    }
+  }
+  if (state.menusLoaded) {
+    const today = getLocalDateString();
+    const targetDates = [0, 1].map((offset) => {
+      const date = new Date(`${today}T12:00:00`);
+      date.setDate(date.getDate() + offset);
+      return { date: getLocalDateString(date), label: offset === 0 ? "hari ini" : "besok" };
+    }).filter(({ date }) => ![0, 6].includes(new Date(`${date}T12:00:00`).getDay()));
+    const missingMenuDates = targetDates.filter(({ date }) => !state.menus.some((menu) => String(menu.tanggal || "").slice(0, 10) === date));
+    if (missingMenuDates.length) {
+      const dates = missingMenuDates.map(({ date, label }) => `${label} (${formatDateID(date)})`).join(" dan ");
+      addTask({ title: "Menu belum dibuat", detail: `Belum ada menu untuk ${dates}.`, count: missingMenuDates.length, href: "./menu.html", icon: "fa-utensils", tone: "amber" }, [USER_ROLES.NUTRITIONIST]);
+    }
+  }
+  if (state.pmDailyHistoryLoaded && !state.pmDailyHistoryError) {
+    const today = getLocalDateString();
+    const targetDates = [0, 1].map((offset) => {
+      const date = new Date(`${today}T12:00:00`);
+      date.setDate(date.getDate() + offset);
+      return { date: getLocalDateString(date), label: offset === 0 ? "hari ini" : "besok" };
+    }).filter(({ date }) => ![0, 6].includes(new Date(`${date}T12:00:00`).getDay()));
+    const missingRecapDates = targetDates.filter(({ date }) => !(state.pmDailyHistory || []).some((record) => String(record.date || record.id || "").slice(0, 10) === date));
+    if (missingRecapDates.length) {
+      const dates = missingRecapDates.map(({ date, label }) => `${label} (${formatDateID(date)})`).join(" dan ");
+      addTask({ title: "Rekap PM belum dibuat", detail: `Belum ada rekap PM untuk ${dates}.`, count: missingRecapDates.length, href: "./pm.html", icon: "fa-clipboard-list", tone: "amber" }, [USER_ROLES.ASLAP]);
+    }
+  }
+  if (state.pmsLoaded) {
+    const incomplete = state.pms.filter((pm) => (pm.status || "Aktif") === "Aktif" && getPMDataIssues(pm).length > 0);
+    if (incomplete.length) addTask({ title: "Data PM perlu dilengkapi", detail: `${incomplete.length} PM aktif memiliki data penting yang belum lengkap.`, count: incomplete.length, href: "./pm.html", icon: "fa-hospital-user", tone: "amber" }, [USER_ROLES.ASLAP]);
+    if (state.usersLoaded) {
+      const accountIssues = state.pms.filter((pm) => pm.jenis !== "B3" && (pm.status || "Aktif") === "Aktif" && normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail).some((email) => getPMPicAccountState(email).label !== "Akun PIC aktif"));
+      if (accountIssues.length) addTask({ title: "Akun PIC perlu dicek", detail: `${accountIssues.length} PM memiliki email PIC yang belum siap digunakan.`, count: accountIssues.length, href: "./pm.html", icon: "fa-envelope", tone: "amber" }, [USER_ROLES.ASLAP]);
+    }
+  }
+  if (state.pmDailyHistoryLoaded && state.schoolDeliveryRecordsLoaded && !state.pmDailyHistoryError && !state.schoolDeliveryRecordsError) {
+    const today = getLocalDateString();
+    const recapItems = getAdminBeritaAcaraSnapshotItems(today);
+    const uploadedPmIds = new Set((state.schoolDeliveryRecords || [])
+      .filter((record) => record.date === today && getSchoolDeliveryFileId(record))
+      .map((record) => String(record.pmId)));
+    const pendingEvidence = recapItems.filter((item) => !uploadedPmIds.has(String(item.pmId)));
+    if (pendingEvidence.length) {
+      addTask({
+        title: "Berita acara belum diunggah",
+        detail: `${pendingEvidence.length} dari ${recapItems.length} sekolah dan Posyandu/B3 belum memiliki foto bukti hari ini.`,
+        count: pendingEvidence.length,
+        href: "./admin-penerimaan.html?tab=berita-acara",
+        icon: "fa-file-circle-exclamation",
+        tone: "amber",
+      }, [USER_ROLES.LOGISTICS], "Admin");
+    }
+  }
+  if (state.pmsError) addTask({ title: "Data PM gagal dimuat", detail: state.pmsError, count: "!", href: "./pm.html", icon: "fa-triangle-exclamation", tone: "rose" }, [USER_ROLES.LOGISTICS, USER_ROLES.ASLAP]);
+  if (state.suppliersError) addTask({ title: "Data supplier gagal dimuat", detail: state.suppliersError, count: "!", href: "./supplier.html", icon: "fa-triangle-exclamation", tone: "rose" }, [USER_ROLES.LOGISTICS, USER_ROLES.ASLAP]);
+
+  const taskDataReady = state.barangLoaded && state.barangOperasionalLoaded && state.inventoryLoaded && state.pmsLoaded && state.menusLoaded && state.pmDailyHistoryLoaded && state.schoolDeliveryRecordsLoaded;
+  const taskCount = document.getElementById("dashboardTaskCount");
+  if (taskCount) {
+    taskCount.textContent = tasks.length ? `${tasks.length} tugas` : taskDataReady ? "0 tugas" : "Memuat";
+    taskCount.className = `rounded-full px-2.5 py-1 text-[10px] font-bold ${tasks.length ? "bg-amber-50 text-amber-800" : taskDataReady ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`;
+  }
+  const toneClasses = { rose: "border-rose-100 bg-rose-50/70 text-rose-700", amber: "border-amber-100 bg-amber-50/70 text-amber-800", sky: "border-sky-100 bg-sky-50/70 text-sky-800" };
+  const statusPillClasses = { rose: "bg-rose-100 text-rose-700", amber: "bg-amber-100 text-amber-800", sky: "bg-sky-100 text-sky-800" };
+  if (tasks.length) {
+    taskList.innerHTML = tasks.map((task) => `<a href="${task.href}" class="flex items-center gap-3 rounded-xl border px-3 py-3 transition hover:-translate-y-0.5 hover:shadow-sm ${toneClasses[task.tone] || toneClasses.sky}"><span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/80"><i class="fa-solid ${task.icon}"></i></span><span class="min-w-0 flex-1"><span class="flex flex-wrap items-center gap-1.5"><strong class="text-xs">${escapeHtml(task.title)}</strong><span class="rounded-full px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide ${statusPillClasses[task.tone] || statusPillClasses.sky}">${escapeHtml(task.statusLabel)}</span></span><span class="mt-1 block text-[10px] leading-4 opacity-80">${escapeHtml(task.detail)}</span><span class="mt-1.5 block text-[10px] font-semibold opacity-90"><i class="fa-solid fa-user-check mr-1"></i>Penanggung jawab: ${escapeHtml(task.assignee)}</span></span><span class="shrink-0 rounded-full bg-white px-2 py-1 text-[10px] font-extrabold">${task.count}</span><i class="fa-solid fa-chevron-right text-[10px] opacity-60"></i></a>`).join("");
+  } else if (!taskDataReady) {
+    taskList.innerHTML = '<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-5 text-center text-xs text-slate-500"><i class="fa-solid fa-spinner fa-spin mr-2 text-sky-700"></i>Memeriksa stok, persetujuan, dan kelengkapan PM...</div>';
+  } else {
+    taskList.innerHTML = '<div class="flex items-center gap-3 rounded-xl border border-emerald-100 bg-emerald-50/70 px-4 py-4"><span class="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-emerald-700"><i class="fa-solid fa-check"></i></span><div><strong class="block text-xs text-emerald-900">Tidak ada tugas mendesak</strong><span class="mt-1 block text-[10px] text-emerald-800/80">Stok, persetujuan, dan data PM terlihat tertangani.</span></div></div>';
+  }
+
+  const activity = [];
+  const activitySources = [
+    [state.barangLoaded, state.barang], [state.suppliersLoaded, state.suppliers],
+    [state.pmsLoaded, state.pms], [state.menusLoaded, state.menus],
+    [state.purchaseOrdersLoaded, state.purchaseOrders], [state.limbahLoaded, state.limbah],
+    [state.sppLettersLoaded, state.sppLetters],
+  ];
+  const activityLoading = activitySources.some(([loaded]) => !loaded);
+  const addActivities = (items, moduleName, href, getName, getDetail = () => "", getDate = (item) => getDashboardRecordActivityDate(item)) => {
+    (items || []).forEach((item) => {
+      const date = getDate(item);
+      if (!date) return;
+      activity.push({ date, title: getName(item), detail: getDetail(item), actor: getDashboardActivityActor(item), moduleName, href });
+    });
+  };
+  addActivities(state.barang, "Bahan baku", "./barang.html", (item) => `Barang ${item.nama || item.name || "tanpa nama"} diperbarui`, (item) => `Admin: ${item.statusAdmin || "Pending"} · Pengelola: ${item.statusSuperAdmin || "Pending"}`);
+  addActivities(state.suppliers, "Supplier", "./supplier.html", (item) => `Supplier ${item.nama || item.name || "tanpa nama"} diperbarui`, (item) => item.kategori || item.telepon || "Data supplier");
+  addActivities(state.pms, "Penerima manfaat", "./pm.html", (item) => `Data PM ${item.nama || "tanpa nama"} diperbarui`, (item) => `${item.jenis || "PM"} · ${item.lokasi || "Lokasi belum diisi"}`);
+  addActivities(state.menus, "Menu & PO", "./menu.html", (item) => `Menu ${item.namaMenu || item.nama || "harian"} diperbarui`, (item) => item.tanggal ? formatDateID(String(item.tanggal).slice(0, 10)) : "Menu harian", (item) => getDashboardActivityDate(item.updatedAt || item.createdAt) || getDashboardActivityDate(item.tanggal || item.date));
+  addActivities(state.purchaseOrders, "Menu & PO", "./menu.html", (item) => `PO ${item.nomor || item.number || item.id || "baru"} diperbarui`, (item) => getDashboardEntityLabel(item.supplierName || item.supplier, "Purchase order"));
+  addActivities(state.limbah, "Limbah", "./limbah.html", (item) => `Data limbah ${item.nama || item.jenis || "dicatat"}`, (item) => item.tanggal ? formatDateID(String(item.tanggal).slice(0, 10)) : "Pencatatan limbah");
+  addActivities(state.sppLetters, "Dokumen & LPJ", "./surat.html", (item) => `${item.type === "surat_keluar" ? "Surat keluar" : "Surat pembayaran"} ${item.number || item.nomor || "diperbarui"}`, (item) => item.supplierName || item.perihal || "Dokumen surat");
+  addActivities(state.attendanceRecords, "Absensi", "./absensi.html", (item) => `Absensi ${item.volunteerName || "relawan"} dicatat`, (item) => `${item.status || "Status tercatat"}${item.workDate || item.date ? ` · ${formatDateID(String(item.workDate || item.date).slice(0, 10))}` : ""}`);
+  addActivities(state.dokumen, "Dokumen & LPJ", "./dokumen.html", (item) => `Dokumen ${item.name || "diperbarui"}`, (item) => item.mimeType || "Google Drive");
+  const stockEvents = (state.inventoryItems || []).flatMap((item) => (Array.isArray(item.stockHistory) ? item.stockHistory : []).map((entry) => ({ ...entry, itemName: item.nama || item.name || "Barang", itemUnit: item.satuan || "" })));
+  addActivities(stockEvents, "Stok barang", "./stok.html", (entry) => `Stok ${entry.itemName} ${entry.type === "keluar" ? "keluar" : entry.type === "opname" ? "diopname" : "masuk"}`, (entry) => `${Number(entry.quantity || entry.physicalStock || 0).toLocaleString("id-ID")} ${entry.itemUnit}`);
+  activity.sort((a, b) => b.date.getTime() - a.date.getTime());
+  const activityFilter = document.getElementById("dashboardActivityFilter")?.value || "all";
+  const filteredActivity = activityFilter === "all" ? activity : activity.filter((entry) => entry.moduleName === activityFilter);
+  const activityExpandButton = document.getElementById("dashboardActivityExpandButton");
+  if (activityExpandButton) {
+    activityExpandButton.classList.toggle("hidden", filteredActivity.length <= 3);
+    activityExpandButton.textContent = dashboardActivityExpanded ? "Ringkas" : `Lihat lainnya (${filteredActivity.length - 3})`;
+    activityExpandButton.setAttribute("aria-expanded", String(dashboardActivityExpanded));
+  }
+  const recent = filteredActivity.slice(0, dashboardActivityExpanded ? 10 : 3);
+  activityList.innerHTML = recent.length ? recent.map((entry) => `<a href="${entry.href}" class="flex gap-3 rounded-xl px-2 py-2 transition hover:bg-slate-50"><span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-sky-500 ring-4 ring-sky-50"></span><span class="min-w-0 flex-1"><strong class="block truncate text-[11px] font-semibold text-slate-700">${escapeHtml(entry.title)}</strong><span class="mt-1 block truncate text-[10px] text-slate-500">${escapeHtml(entry.moduleName)}${entry.detail ? ` · ${escapeHtml(entry.detail)}` : ""}</span><span class="mt-1 block truncate text-[10px] text-slate-500"><i class="fa-regular fa-user mr-1"></i>Oleh: ${escapeHtml(entry.actor)}</span></span><time class="shrink-0 text-[9px] text-slate-400">${escapeHtml(new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(entry.date))}</time></a>`).join("") : activityLoading ? '<div class="space-y-2.5" aria-label="Memuat aktivitas"><div class="h-10 animate-pulse rounded-xl bg-slate-100"></div><div class="h-10 animate-pulse rounded-xl bg-slate-100"></div><div class="h-10 animate-pulse rounded-xl bg-slate-100"></div></div>' : `<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500"><i class="fa-regular fa-clock mb-2 block text-lg text-slate-300"></i>${activityFilter === "all" ? "Belum ada aktivitas terbaru untuk ditampilkan." : `Belum ada aktivitas pada modul ${escapeHtml(activityFilter)}.`}</div>`;
+  if (document.getElementById("globalSearchModal")?.classList.contains("flex")) renderGlobalSearchResults();
+}
+
+window.openDashboardAuditModal = function () {
+  const modal = document.getElementById("dashboardAuditModal");
+  if (!modal) return;
+  renderDashboardAuditModal();
+  modal.classList.remove("hidden");
+};
+
+window.closeDashboardAuditModal = function () {
+  document.getElementById("dashboardAuditModal")?.classList.add("hidden");
+};
+
+function renderDashboardAuditModal() {
+  const list = document.getElementById("dashboardAuditList");
+  if (!list) return;
+  const rows = window.appState.dashboardAuditLogs || [];
+  if (!window.appState.dashboardAuditLoaded) {
+    list.innerHTML = '<div class="space-y-2" aria-label="Memuat jejak perubahan"><div class="h-16 animate-pulse rounded-xl bg-slate-100"></div><div class="h-16 animate-pulse rounded-xl bg-slate-100"></div></div>';
+    return;
+  }
+  list.innerHTML = rows.length ? rows.map((entry) => {
+    const date = entry.createdAt ? new Date(entry.createdAt) : null;
+    const changes = (entry.changes || []).map((change) => `<div class="grid grid-cols-[minmax(0,1fr)_1fr] gap-2 border-t border-slate-100 py-1.5 text-[10px]"><span class="font-semibold text-slate-700">${escapeHtml(change.field)}</span><span class="text-right text-slate-500">${escapeHtml(String(change.before ?? "(belum ada)"))} <i class="fa-solid fa-arrow-right mx-1 text-[8px]"></i> ${escapeHtml(String(change.after ?? "(dihapus)"))}</span></div>`).join("");
+    return `<article class="rounded-xl border border-slate-200 bg-white p-3"><div class="flex flex-wrap items-start justify-between gap-2"><div><strong class="text-xs text-slate-800">${escapeHtml(entry.action || "perubahan")} · ${escapeHtml(entry.module || "modul")}${entry.targetName ? ` · ${escapeHtml(entry.targetName)}` : ""}</strong><p class="mt-1 text-[10px] text-slate-500">${escapeHtml(entry.actorName || entry.actorEmail || "Pelaku belum tercatat")} · ${escapeHtml(entry.recordId || "")}</p></div><time class="text-[9px] text-slate-400">${date && !Number.isNaN(date.getTime()) ? escapeHtml(new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date)) : ""}</time></div>${changes ? `<div class="mt-2">${changes}</div>` : "<p class=\"mt-2 text-[10px] text-slate-500\">Tidak ada rincian field yang tersedia.</p>"}</article>`;
+  }).join("") : '<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">Belum ada jejak perubahan untuk data utama.</div>';
+}
+
+function makeDashboardMetricCardsNavigable() {
+  const destinations = { statTotalBarang: ["./barang.html", "Buka kelola bahan baku"], statTotalSupplier: ["./supplier.html", "Buka data supplier"], statTotalPM: ["./pm.html", "Buka data penerima manfaat"], statTotalDokumen: ["./dokumen.html", "Buka dokumen dan LPJ"] };
+  Object.entries(destinations).forEach(([id, [href, label]]) => {
+    const metric = document.getElementById(id);
+    const card = metric?.closest(".group");
+    if (!card || card.dataset.dashboardLinked === "true") return;
+    card.dataset.dashboardLinked = "true";
+    card.setAttribute("role", "link");
+    card.setAttribute("tabindex", "0");
+    card.setAttribute("aria-label", label);
+    card.classList.add("cursor-pointer", "focus:outline-none", "focus-visible:ring-2", "focus-visible:ring-sky-500");
+    card.addEventListener("click", () => { window.location.href = href; });
+    card.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.location.href = href; } });
+  });
+}
+
+function getGlobalSearchRecords() {
+  const state = window.appState;
+  const records = [];
+  const add = (items, kind, href, icon, titleOf, detailOf, extraOf = () => "") => {
+    (items || []).forEach((item) => {
+      records.push({ kind, href, icon, title: String(titleOf(item) || "Tanpa nama"), detail: String(detailOf(item) || ""), extra: String(extraOf(item) || "") });
+    });
+  };
+  add(state.pms, "Penerima manfaat", "./pm.html", "fa-hospital-user", (item) => item.nama || `PM ${item.id}`, (item) => `${item.jenis || "PM"} · ${item.lokasi || "Lokasi belum diisi"}`, (item) => `${item.status || "Aktif"} ${item.picEmail || ""} ${Array.isArray(item.picEmails) ? item.picEmails.join(" ") : item.picEmails || ""}`);
+  add(state.barang, "Bahan baku", "./barang.html", "fa-boxes-stacked", (item) => item.nama || item.name || `Barang ${item.id}`, (item) => `${item.tipe || "Bahan baku"} · ${item.satuan || "Satuan belum diisi"}`, (item) => `${item.statusAdmin || "Pending"} ${item.statusSuperAdmin || "Pending"}`);
+  add(state.barangOperasional, "Barang operasional", "./barang.html?jenis=operasional", "fa-toolbox", (item) => item.nama || item.name || `Barang ${item.id}`, (item) => `${item.tipe || "Operasional"} · ${item.satuan || "Satuan belum diisi"}`, (item) => item.statusAdmin || "");
+  add(state.inventoryItems, "Stok barang", "./stok.html", "fa-boxes-packing", (item) => item.nama || item.name || `Stok ${item.id}`, (item) => `Saldo ${Number(item.datang || 0).toLocaleString("id-ID")} ${item.satuan || ""}`, (item) => `minimum ${Number(item.minimumStock || 0).toLocaleString("id-ID")}`);
+  add(state.suppliers, "Supplier", "./supplier.html", "fa-truck-field", (item) => item.nama || item.name || `Supplier ${item.id}`, (item) => item.telepon || item.phone || item.alamat || "Data supplier", (item) => item.email || "");
+  add(state.menus, "Menu & PO", "./menu.html", "fa-utensils", (item) => item.namaMenu || item.nama || `Menu ${item.id}`, (item) => item.tanggal ? formatDateID(String(item.tanggal).slice(0, 10)) : "Tanggal belum diisi", (item) => item.namaMenu || "");
+  add(state.purchaseOrders, "Purchase order", "./menu.html", "fa-file-invoice", (item) => item.nomor || item.number || `PO ${item.id}`, (item) => getDashboardEntityLabel(item.supplierName || item.supplier || item.status, "Purchase order"), (item) => getDashboardEntityLabel(item.menuName, ""));
+  add(state.sppLetters, "Dokumen & LPJ", "./surat.html", "fa-file-signature", (item) => item.number || item.nomor || item.perihal || `Surat ${item.id}`, (item) => item.supplierName || item.type || "Surat tersimpan", (item) => item.date || "");
+  add(state.dokumen, "Dokumen Drive", "./dokumen.html", "fa-file-lines", (item) => item.name || `Dokumen ${item.id}`, (item) => item.mimeType || item.category || "Google Drive", (item) => item.modifiedTime || "");
+  return records;
+}
+
+function renderGlobalSearchResults() {
+  const input = document.getElementById("globalSearchInput");
+  const results = document.getElementById("globalSearchResults");
+  if (!input || !results) return;
+  const term = input.value.trim().toLocaleLowerCase("id-ID");
+  if (!term) {
+    results.innerHTML = '<div class="px-3 py-5 text-center text-xs text-slate-500">Cari nama PM, bahan, supplier, menu, PO, atau dokumen.</div>';
+    return;
+  }
+  const matches = getGlobalSearchRecords().map((item) => {
+    const searchable = `${item.title} ${item.detail} ${item.extra} ${item.kind}`.toLocaleLowerCase("id-ID");
+    return { ...item, searchable, score: item.title.toLocaleLowerCase("id-ID").startsWith(term) ? 0 : item.title.toLocaleLowerCase("id-ID").includes(term) ? 1 : 2 };
+  }).filter((item) => item.searchable.includes(term)).sort((a, b) => a.score - b.score || a.title.localeCompare(b.title, "id-ID")).slice(0, 30);
+  results.innerHTML = matches.length ? matches.map((item) => `<a href="${item.href}" class="flex items-center gap-3 rounded-xl px-3 py-3 transition hover:bg-sky-50 focus:bg-sky-50 focus:outline-none"><span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600"><i class="fa-solid ${item.icon}"></i></span><span class="min-w-0 flex-1"><strong class="block truncate text-xs text-slate-800">${escapeHtml(item.title)}</strong><span class="mt-1 block truncate text-[10px] text-slate-500">${escapeHtml(item.kind)}${item.detail ? ` · ${escapeHtml(item.detail)}` : ""}</span></span><i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-slate-400"></i></a>`).join("") : '<div class="px-3 py-8 text-center text-xs text-slate-500"><i class="fa-solid fa-magnifying-glass mb-2 block text-lg text-slate-300"></i>Tidak ada data yang cocok.</div>';
+}
+
+window.openGlobalSearch = function () {
+  const modal = document.getElementById("globalSearchModal");
+  const input = document.getElementById("globalSearchInput");
+  if (!modal || !input) return;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  input.value = "";
+  renderGlobalSearchResults();
+  window.setTimeout(() => input.focus(), 40);
+};
+
+window.closeGlobalSearch = function () {
+  const modal = document.getElementById("globalSearchModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+};
+
+function setupGlobalSearch() {
+  const modal = document.getElementById("globalSearchModal");
+  const input = document.getElementById("globalSearchInput");
+  if (!modal || !input || modal.dataset.ready === "true") return;
+  modal.dataset.ready = "true";
+  input.addEventListener("input", renderGlobalSearchResults);
+  modal.addEventListener("click", (event) => { if (event.target === modal) window.closeGlobalSearch(); });
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); window.openGlobalSearch(); }
+    if (event.key === "Escape" && !modal.classList.contains("hidden")) window.closeGlobalSearch();
+  });
+}
+
 function updateDashboardMetrics() {
+  renderDashboardOperationsPanels();
+  makeDashboardMetricCardsNavigable();
   updateDashboardProcurementSummary();
   const totalBarangElement = document.getElementById("statTotalBarang");
   if (!totalBarangElement) return;
@@ -2767,8 +3758,6 @@ function updateDashboardMetrics() {
       "statTotalPM",
       "statInsentifMitra",
       "statTotalDokumen",
-      "adminApprovedBadge",
-      "superAdminApprovedBadge",
     ].forEach((id) => {
       const element = document.getElementById(id);
       if (element)
@@ -2798,19 +3787,6 @@ function updateDashboardMetrics() {
     `Insentif Mitra: Rp ${((totalPenerimaManfaat + totalPorsiSampel) * 2000).toLocaleString("id-ID")}`;
   document.getElementById("statTotalDokumen").innerText =
     window.appState.dokumen.length;
-
-  const totalBarang = window.appState.barang.length || 1;
-  const adminAcc = window.appState.barang.filter(
-    (i) => i.statusAdmin === "ACC",
-  ).length;
-  const superAcc = window.appState.barang.filter(
-    (i) => i.statusSuperAdmin === "ACC",
-  ).length;
-
-  document.getElementById("adminApprovedBadge").innerText =
-    `${Math.round((adminAcc / totalBarang) * 100)}%`;
-  document.getElementById("superAdminApprovedBadge").innerText =
-    `${Math.round((superAcc / totalBarang) * 100)}%`;
 
   renderCharts();
   renderPaguDashboard();
@@ -2881,14 +3857,32 @@ function updateDashboardProcurementSummary() {
     const recipientCount = Number(record.totalPenerima || 0) + sampleCount;
     return sum + Number(record.totalPaguOperasional ?? recipientCount * 3000);
   }, 0);
+  const kitchenSettings = window.appState.kitchenSettings || {};
+  const wageDefaults = { Security: [2, 150000], Aslap: [1, 200000], Chef: [1, 200000], Volunteer: [24, 100000] };
+  const dailyWageTotal = Object.entries(wageDefaults).reduce((sum, [role, [defaultCount, defaultRate]]) => {
+    const count = Math.max(0, Number(kitchenSettings[`daily${role}Count`] ?? defaultCount) || 0);
+    const rate = Math.max(0, Number(kitchenSettings[`daily${role}Rate`] ?? defaultRate) || 0);
+    return sum + count * rate;
+  }, 0);
+  const activeOperationalDates = new Set((window.appState.pmDailyHistory || []).map((record) => {
+    const date = String(record.date || record.id || "").slice(0, 10);
+    return dateInPeriod(date) ? date : "";
+  }).filter(Boolean));
+  const operationalWages = dailyWageTotal * activeOperationalDates.size;
+  const schoolPicIncentives = getPMSchoolIncentiveSummary().total;
+  const b3KaderIncentives = getB3KaderIncentiveSummary().total;
+  const operationalIncentiveCosts = schoolPicIncentives + b3KaderIncentives;
+  const operationalOutflow = operational.purchase + operationalWages + operationalIncentiveCosts;
   const rupiah = (value) => `Rp ${Math.round(value).toLocaleString("id-ID")}`;
+  const operationalCostsNote = document.getElementById("dashboardOperationalCostsNote");
+  if (operationalCostsNote) operationalCostsNote.textContent = `Gaji ${rupiah(operationalWages)} + insentif PIC sekolah ${rupiah(schoolPicIncentives)} + kader B3 ${rupiah(b3KaderIncentives)}.`;
   const values = {
     dashboardPurchaseRaw: raw.purchase,
     dashboardBudgetRaw: pmBudget,
-    dashboardPurchaseOperational: operational.purchase,
+    dashboardPurchaseOperational: operationalOutflow,
     dashboardBudgetOperational: pmOperationalBudget,
     dashboardRemainingRaw: pmBudget - raw.purchase,
-    dashboardRemainingOperational: pmOperationalBudget - operational.purchase,
+    dashboardRemainingOperational: pmOperationalBudget - operationalOutflow,
   };
   Object.entries(values).forEach(([id, value]) => {
     const element = document.getElementById(id);
@@ -3205,32 +4199,6 @@ function renderCharts() {
     });
   }
 
-  const ctx2 = document.getElementById("statusDoughnutChart")?.getContext("2d");
-  if (ctx2) {
-    if (window.appState.statusChart) window.appState.statusChart.destroy();
-    const accCount = window.appState.barang.filter(
-      (b) => b.statusAdmin === "ACC",
-    ).length;
-    const pendingCount = window.appState.barang.length - accCount;
-
-    window.appState.statusChart = new Chart(ctx2, {
-      type: "doughnut",
-      data: {
-        labels: ["ACC", "Pending"],
-        datasets: [
-          {
-            data: [accCount, pendingCount],
-            backgroundColor: ["#10b981", "#f59e0b"],
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-      },
-    });
-  }
 }
 
 window.switchView = function (viewName) {
@@ -3746,6 +4714,7 @@ window.saveAbsensiDivision = async function (event) {
     batch.set(doc(db, "attendance_divisions", id), data, { merge: true });
     assigned.forEach((person) => batch.set(doc(db, "attendance_volunteers", String(person.id)), { workStart, workEnd, dailySalary, shiftId: "", shiftName: "", updatedAt: new Date().toISOString() }, { merge: true }));
     await batch.commit();
+    await writeDashboardAudit("attendance_divisions", id, previous ? "ubah" : "tambah", previous || {}, data);
     closeAbsensiModal("absensiDivisionModal");
     showToast("Data divisi berhasil disimpan", "success");
   } catch (error) { showToast(error.message || "Data divisi gagal disimpan", "error"); }
@@ -4201,6 +5170,7 @@ function renderAdminArrivalPage() {
 window.showAdminPwaTab = function (tab) {
   const panels = {
     dashboard: "adminDashboardPanel",
+    "berita-acara": "adminBeritaAcaraPanel",
     poster: "adminPosterPanel",
     arrival: "adminArrivalPanel",
     stock: "adminStockPanel",
@@ -4253,6 +5223,7 @@ window.showAdminPwaTab = function (tab) {
   });
   const heading = {
     dashboard: ["Dashboard Admin", "Ringkasan logistik MBG"],
+    "berita-acara": ["Berita Acara", "Status unggahan sekolah dan Posyandu/B3 dari rekap harian"],
     poster: ["Poster Menu", "Buat dan bagikan poster dari data menu"],
     arrival: ["Penerimaan Barang", "Foto dan catatan barang datang"],
     stock: ["Stok Barang", "Pantau barang yang sudah diterima"],
@@ -4265,6 +5236,11 @@ window.showAdminPwaTab = function (tab) {
   if (title) title.textContent = heading[0];
   if (subtitle) subtitle.textContent = heading[1];
   if (tab === "stock") renderAdminPwaStock();
+  if (tab === "berita-acara") {
+    const dateInput = document.getElementById("adminBeritaAcaraDate");
+    if (dateInput && !dateInput.value) dateInput.value = getLocalDateString();
+    renderAdminBeritaAcaraPanel();
+  }
   if (tab === "poster") renderAdminPosterPanel();
   if (tab === "profile") renderAdminPwaProfile();
   window.scrollTo({
@@ -4273,6 +5249,436 @@ window.showAdminPwaTab = function (tab) {
       ? "auto"
       : "smooth",
   });
+};
+
+function renderAdminBeritaAcaraSchoolOptions() {
+  renderAdminBeritaAcaraPanel();
+}
+
+function getAdminBeritaAcaraRecap(dateValue) {
+  return (window.appState.pmDailyHistory || []).find((record) => String(record.date || record.id || "") === String(dateValue || "")) || null;
+}
+
+function getSchoolDeliveryFileId(record) {
+  const directId = String(record?.driveFileId || "").trim();
+  if (directId && directId !== "undefined" && directId !== "null") return directId;
+  const url = String(record?.driveFileUrl || "").trim();
+  if (!url || /(?:undefined|null)/i.test(url)) return "";
+  return url.match(/drive\.google\.com\/(?:file\/d\/|thumbnail\?id=)([a-zA-Z0-9_-]+)/i)?.[1] || "";
+}
+
+function getAdminBeritaAcaraSnapshotItems(dateValue) {
+  const recap = getAdminBeritaAcaraRecap(dateValue);
+  return Array.isArray(recap?.pmDetails)
+    ? recap.pmDetails.filter((item) => item?.pmId && item?.nama)
+    : [];
+}
+
+function renderAdminBeritaAcaraPanel() {
+  const list = document.getElementById("adminBeritaAcaraList");
+  if (!list) return;
+  const dateValue = document.getElementById("adminBeritaAcaraDate")?.value || getLocalDateString();
+  const totalNode = document.getElementById("adminBeritaAcaraTotal");
+  const doneNode = document.getElementById("adminBeritaAcaraDone");
+  const pendingNode = document.getElementById("adminBeritaAcaraPending");
+  const progressText = document.getElementById("adminBeritaAcaraProgressText");
+  const progressBar = document.getElementById("adminBeritaAcaraProgressBar");
+  const recap = getAdminBeritaAcaraRecap(dateValue);
+  if (!window.appState.pmDailyHistoryLoaded) {
+    [totalNode, doneNode, pendingNode].forEach((node) => { if (node) node.textContent = "…"; });
+    list.innerHTML = '<div class="animate-pulse rounded-2xl border border-slate-200 bg-white p-5 sm:col-span-2"><div class="h-20 rounded-xl bg-slate-100"></div></div>';
+    return;
+  }
+  if (window.appState.pmDailyHistoryError) {
+    [totalNode, doneNode, pendingNode].forEach((node) => { if (node) node.textContent = "—"; });
+    list.innerHTML = `<div class="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700 sm:col-span-2">${escapeHtml(window.appState.pmDailyHistoryError)}</div>`;
+    return;
+  }
+  if (!recap) {
+    [totalNode, doneNode, pendingNode].forEach((node) => { if (node) node.textContent = "—"; });
+    if (progressText) progressText.textContent = `Rekap PM ${formatDateID(dateValue)} belum tersedia.`;
+    if (progressBar) progressBar.style.width = "0%";
+    list.innerHTML = `<section class="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-7 text-center sm:col-span-2"><span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-amber-600"><i class="fa-solid fa-calendar-xmark text-lg"></i></span><h2 class="mt-3 text-sm font-bold text-amber-950">Rekap PM ${escapeHtml(formatDateID(dateValue))} belum tersedia</h2><p class="mx-auto mt-1 max-w-lg text-xs leading-5 text-amber-800">Daftar sekolah dan Posyandu/B3 hanya ditampilkan berdasarkan rekap PM pada tanggal tersebut. Buat atau simpan rekap PM di halaman Penerima Manfaat terlebih dahulu.</p><a href="./pm.html" class="mt-4 inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-800"><i class="fa-solid fa-people-group"></i>Buka Rekap PM</a></section>`;
+    return;
+  }
+  if (!window.appState.schoolDeliveryRecordsLoaded) {
+    [totalNode, doneNode, pendingNode].forEach((node) => { if (node) node.textContent = "…"; });
+    list.innerHTML = '<div class="animate-pulse rounded-2xl border border-slate-200 bg-white p-5 sm:col-span-2"><div class="h-20 rounded-xl bg-slate-100"></div></div>';
+    return;
+  }
+  if (window.appState.schoolDeliveryRecordsError) {
+    [totalNode, doneNode, pendingNode].forEach((node) => { if (node) node.textContent = "—"; });
+    list.innerHTML = `<div class="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-800 sm:col-span-2">${escapeHtml(window.appState.schoolDeliveryRecordsError)} Status upload belum dapat dipastikan.</div>`;
+    return;
+  }
+  const items = getAdminBeritaAcaraSnapshotItems(dateValue);
+  const uploadedByPm = new Map((window.appState.schoolDeliveryRecords || []).filter((record) => record.date === dateValue && getSchoolDeliveryFileId(record)).map((record) => [String(record.pmId), record]));
+  const completed = items.filter((item) => uploadedByPm.has(String(item.pmId))).length;
+  const pending = Math.max(0, items.length - completed);
+  const totalPortions = items.reduce((sum, item) => sum + Number(item.totalPenerima || 0) + Number(item.jumlahSampel || 0), 0);
+  const completionRate = items.length ? Math.round((completed / items.length) * 100) : 0;
+  if (totalNode) totalNode.textContent = items.length.toLocaleString("id-ID");
+  if (doneNode) doneNode.textContent = completed.toLocaleString("id-ID");
+  if (pendingNode) pendingNode.textContent = pending.toLocaleString("id-ID");
+  if (progressText) progressText.textContent = `${completed.toLocaleString("id-ID")} dari ${items.length.toLocaleString("id-ID")} tujuan selesai · ${totalPortions.toLocaleString("id-ID")} total porsi termasuk sampel.`;
+  if (progressBar) progressBar.style.width = `${completionRate}%`;
+  if (!items.length) {
+    list.innerHTML = '<div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-7 text-center text-xs text-slate-500 sm:col-span-2">Rekap PM ini tidak memiliki daftar tujuan.</div>';
+    return;
+  }
+  list.innerHTML = items.map((item) => {
+    const record = uploadedByPm.get(String(item.pmId));
+    const isB3 = String(item.jenis || "").toUpperCase() === "B3";
+    const livePM = (window.appState.pms || []).find((pm) => String(pm.id) === String(item.pmId));
+    const location = String(item.lokasi || livePM?.lokasi || "Lokasi belum diisi");
+    const portions = Number(item.totalPenerima || 0) + Number(item.jumlahSampel || 0);
+    const uploadedTime = record?.completedAt ? new Date(record.completedAt) : null;
+    const timeLabel = uploadedTime && !Number.isNaN(uploadedTime.getTime()) ? uploadedTime.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : "";
+    const recordFileId = getSchoolDeliveryFileId(record);
+    const coords = livePM ? getPMCoordinates(livePM) : null;
+    const mapUrl = coords ? `https://www.google.com/maps?q=${coords.latitude},${coords.longitude}` : "";
+    const encodedPmId = encodeURIComponent(String(item.pmId)).replace(/'/g, "%27");
+    const encodedFileId = encodeURIComponent(recordFileId).replace(/'/g, "%27");
+    const encodedFileName = encodeURIComponent(String(record?.driveFileName || `Berita acara ${item.nama}`)).replace(/'/g, "%27");
+    const evidence = `<div class="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3"><span class="inline-flex min-w-0 items-start gap-1.5 text-[10px] leading-relaxed text-slate-500"><i class="fa-solid fa-location-dot mt-0.5 text-sky-600"></i>${escapeHtml(location)}</span>${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 hover:underline"><i class="fa-solid fa-diamond-turn-right"></i>Buka lokasi</a>` : ""}${record ? `<span class="ml-auto text-[9px] text-slate-500">${escapeHtml(record.completedByName || "Diunggah")}${timeLabel ? ` · ${timeLabel}` : ""}</span>` : ""}</div>`;
+    const photoActions = record
+      ? `<div class="mt-3 flex flex-wrap gap-2"><button type="button" onclick="openSchoolDeliveryEvidence(decodeURIComponent('${encodedFileId}'), decodeURIComponent('${encodedFileName}'))" class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-[10px] font-bold text-emerald-800 hover:bg-emerald-50"><i class="fa-regular fa-image"></i>Foto bukti</button><button id="adminBeritaAcaraUpload-${escapeHtml(item.pmId)}" type="button" onclick="chooseAdminBeritaAcaraPhoto(decodeURIComponent('${encodedPmId}'))" class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold text-slate-700 hover:bg-slate-50"><i class="fa-solid fa-arrow-rotate-right"></i>Ganti foto</button></div>`
+      : `<button id="adminBeritaAcaraUpload-${escapeHtml(item.pmId)}" type="button" onclick="chooseAdminBeritaAcaraPhoto(decodeURIComponent('${encodedPmId}'))" class="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-sky-800"><i class="fa-solid fa-cloud-arrow-up"></i>Pilih foto berita acara</button>`;
+    return `<article class="rounded-2xl border ${record ? "border-emerald-200 bg-emerald-50/40" : "border-amber-200 bg-white"} p-4 shadow-sm"><div class="flex items-start justify-between gap-3"><div class="flex min-w-0 items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${isB3 ? "bg-violet-100 text-violet-700" : "bg-sky-100 text-sky-700"}"><i class="fa-solid ${isB3 ? "fa-house-medical" : "fa-school"}"></i></span><div class="min-w-0"><span class="text-[9px] font-bold uppercase tracking-wider ${isB3 ? "text-violet-700" : "text-sky-700"}">${isB3 ? "Posyandu / B3" : "Sekolah"}</span><h2 class="mt-0.5 break-words text-sm font-bold text-slate-900">${escapeHtml(item.nama)}</h2><p class="mt-1 text-[10px] text-slate-500">${Number(item.totalPenerima || 0).toLocaleString("id-ID")} penerima · ${Number(item.jumlahSampel || 0).toLocaleString("id-ID")} sampel · ${portions.toLocaleString("id-ID")} porsi</p></div></div><span class="shrink-0 rounded-full ${record ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"} px-2.5 py-1.5 text-[10px] font-bold">${record ? "Sudah upload" : "Belum upload"}</span></div>${evidence}${photoActions}</article>`;
+  }).join("");
+  list.querySelectorAll("article").forEach((card, index) => {
+    const item = items[index];
+    const status = card.querySelector("span.shrink-0.rounded-full");
+    if (!item || !status) return;
+    const isUploaded = uploadedByPm.has(String(item.pmId));
+    const header = status.parentElement;
+    const summary = document.createElement("div");
+    summary.className = "flex shrink-0 flex-col items-end gap-2";
+    const portions = Number(item.totalPenerima || 0) + Number(item.jumlahSampel || 0);
+    const portionBadge = document.createElement("strong");
+    portionBadge.className = "rounded-xl bg-sky-100 px-3 py-1.5 text-sm font-extrabold text-sky-800";
+    portionBadge.textContent = `${portions.toLocaleString("id-ID")} porsi`;
+    status.className = isUploaded
+      ? "inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1.5 text-[10px] font-bold text-emerald-800"
+      : "inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1.5 text-[10px] font-bold text-amber-800";
+    status.textContent = isUploaded ? "✓ Selesai" : "◷ Menunggu berita acara";
+    header.replaceChild(summary, status);
+    summary.append(portionBadge, status);
+    card.className = `rounded-2xl border ${isUploaded ? "border-emerald-200 bg-emerald-50/30" : "border-slate-200 bg-slate-50/80"} p-4 transition hover:border-sky-200 hover:shadow-sm sm:p-5`;
+  });
+}
+
+window.renderAdminBeritaAcaraPanel = renderAdminBeritaAcaraPanel;
+
+function renderAdminBeritaAcaraDashboardAlert() {
+  const panel = document.getElementById("adminDashDeliveryAlert");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  const today = getLocalDateString();
+  if (!window.appState.pmDailyHistoryLoaded) {
+    panel.className = "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5";
+    panel.innerHTML = '<div class="flex items-center gap-3"><span class="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500"><i class="fa-solid fa-spinner fa-spin"></i></span><div><h2 class="text-sm font-bold text-slate-800">Status distribusi hari ini</h2><p class="mt-1 text-xs text-slate-500">Memuat rekap PM dan status berita acara...</p></div></div>';
+    return;
+  }
+  if (window.appState.pmDailyHistoryError) {
+    panel.className = "rounded-2xl border border-rose-200 bg-rose-50 p-4 shadow-sm sm:p-5";
+    panel.innerHTML = `<div class="flex items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-rose-700"><i class="fa-solid fa-triangle-exclamation"></i></span><div><h2 class="text-sm font-bold text-rose-900">Status distribusi tidak dapat dimuat</h2><p class="mt-1 text-xs text-rose-800">${escapeHtml(window.appState.pmDailyHistoryError)}</p></div></div>`;
+    return;
+  }
+  const recap = getAdminBeritaAcaraRecap(today);
+  if (!recap) {
+    panel.className = "rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm sm:p-5";
+    panel.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-3"><div class="flex items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-amber-700"><i class="fa-solid fa-calendar-xmark"></i></span><div><h2 class="text-sm font-bold text-amber-950">Rekap PM hari ini belum tersedia</h2><p class="mt-1 text-xs text-amber-800">Belum ada daftar tujuan untuk memeriksa unggahan berita acara.</p></div></div><a href="./pm.html" class="rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900">Buka Rekap PM</a></div>`;
+    return;
+  }
+  if (!window.appState.schoolDeliveryRecordsLoaded) {
+    panel.className = "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5";
+    panel.innerHTML = '<div class="flex items-center gap-3"><span class="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-500"><i class="fa-solid fa-spinner fa-spin"></i></span><div><h2 class="text-sm font-bold text-slate-800">Status distribusi sedang dimuat</h2><p class="mt-1 text-xs text-slate-500">Menyiapkan daftar berita acara hari ini...</p></div></div>';
+    return;
+  }
+  if (window.appState.schoolDeliveryRecordsError) {
+    panel.className = "rounded-2xl border border-rose-200 bg-rose-50 p-4 shadow-sm sm:p-5";
+    panel.innerHTML = `<div class="flex items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-rose-700"><i class="fa-solid fa-triangle-exclamation"></i></span><div><h2 class="text-sm font-bold text-rose-950">Status unggahan berita acara tidak dapat dipastikan</h2><p class="mt-1 text-xs text-rose-800">${escapeHtml(window.appState.schoolDeliveryRecordsError)}</p></div></div>`;
+    return;
+  }
+  const items = getAdminBeritaAcaraSnapshotItems(today);
+  const uploads = new Set((window.appState.schoolDeliveryRecords || []).filter((record) => record.date === today && getSchoolDeliveryFileId(record)).map((record) => String(record.pmId)));
+  const pending = items.filter((item) => !uploads.has(String(item.pmId)));
+  if (!items.length) {
+    panel.className = "rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm sm:p-5";
+    panel.innerHTML = '<div class="flex items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-slate-500"><i class="fa-solid fa-inbox"></i></span><div><h2 class="text-sm font-bold text-slate-800">Belum ada tujuan di rekap PM hari ini</h2><p class="mt-1 text-xs text-slate-600">Sekolah dan Posyandu/B3 akan muncul setelah rekap harian disimpan.</p></div></div>';
+    return;
+  }
+  if (!pending.length) {
+    panel.className = "rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm sm:p-5";
+    panel.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-3"><div class="flex items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-emerald-700"><i class="fa-solid fa-circle-check"></i></span><div><h2 class="text-sm font-bold text-emerald-950">Semua berita acara distribusi sudah diunggah</h2><p class="mt-1 text-xs text-emerald-800">${items.length.toLocaleString("id-ID")} dari ${items.length.toLocaleString("id-ID")} sekolah dan Posyandu/B3 selesai hari ini.</p></div></div><button type="button" onclick="showAdminPwaTab('berita-acara')" class="rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-emerald-900">Lihat distribusi</button></div>`;
+    return;
+  }
+  const missingNames = pending.slice(0, 3).map((item) => escapeHtml(item.nama)).join(", ");
+  panel.className = "rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm sm:p-5";
+  panel.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-3"><div class="flex items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-amber-700"><i class="fa-solid fa-triangle-exclamation"></i></span><div><h2 class="text-sm font-bold text-amber-950">${pending.length.toLocaleString("id-ID")} tujuan belum upload berita acara</h2><p class="mt-1 text-xs text-amber-800">Dari ${items.length.toLocaleString("id-ID")} tujuan rekap hari ini${missingNames ? ` · ${missingNames}${pending.length > 3 ? ` dan ${pending.length - 3} lainnya` : ""}` : ""}.</p></div></div><button type="button" onclick="showAdminPwaTab('berita-acara')" class="rounded-xl bg-amber-700 px-3 py-2 text-xs font-bold text-white hover:bg-amber-800">Lengkapi upload</button></div>`;
+}
+
+function formatAdminBeritaAcaraFolderName(dateValue) {
+  const date = new Date(`${dateValue}T00:00:00`);
+  if (Number.isNaN(date.getTime())) throw new Error("Tanggal berita acara tidak valid.");
+  return date.toLocaleDateString("id-ID", { day: "2-digit", month: "long", year: "numeric" });
+}
+
+async function findOrCreateAdminBeritaAcaraDateFolder(dateFolderName, accessToken) {
+  const escapedName = dateFolderName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `'${ADMIN_BERITA_ACARA_DRIVE_FOLDER_ID}' in parents and name = '${escapedName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+    pageSize: "10",
+    fields: "files(id,name,mimeType,webViewLink,capabilities(canAddChildren))",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+  });
+  const searchResponse = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const searchResult = await searchResponse.json().catch(() => ({}));
+  if (searchResponse.status === 401) clearDriveToken();
+  if (!searchResponse.ok) throw new Error(searchResult.error?.message || "Folder Google Drive gagal diperiksa.");
+  const existingFolder = (searchResult.files || []).find((folder) => folder.mimeType === "application/vnd.google-apps.folder");
+  if (existingFolder) {
+    if (existingFolder.capabilities?.canAddChildren === false) throw new Error(`Tidak ada izin untuk mengunggah ke folder ${dateFolderName}.`);
+    return existingFolder;
+  }
+
+  const createResponse = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,mimeType,webViewLink,capabilities(canAddChildren)", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json; charset=UTF-8",
+    },
+    body: JSON.stringify({
+      name: dateFolderName,
+      mimeType: "application/vnd.google-apps.folder",
+      parents: [ADMIN_BERITA_ACARA_DRIVE_FOLDER_ID],
+    }),
+  });
+  const createdFolder = await createResponse.json().catch(() => ({}));
+  if (createResponse.status === 401) clearDriveToken();
+  if (!createResponse.ok) throw new Error(createdFolder.error?.message || `Folder ${dateFolderName} gagal dibuat di Google Drive.`);
+  return createdFolder;
+}
+
+async function findAdminBeritaAcaraFile(folderId, fileName, accessToken) {
+  const escapedName = fileName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `'${folderId}' in parents and name = '${escapedName}' and trashed = false`,
+    pageSize: "10",
+    fields: "files(id,name,mimeType,webViewLink)",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+  });
+  const response = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (response.status === 401) clearDriveToken();
+  if (!response.ok) throw new Error(result.error?.message || "File berita acara yang lama gagal diperiksa.");
+  return (result.files || []).find((file) => file.mimeType?.startsWith("image/")) || null;
+}
+
+async function uploadAdminBeritaAcaraPhoto(file, folderId, fileName, accessToken, description, onProgress = () => {}) {
+  const compressed = await compressArrivalPhoto(file, { maxDimension: 2000, maxBytes: 8 * 1024 * 1024, minQuality: 0.5 });
+  const blob = await (await fetch(compressed.dataUrl)).blob();
+  const existingFile = await findAdminBeritaAcaraFile(folderId, fileName, accessToken);
+  if (existingFile) {
+    const result = await uploadDriveBlobWithProgress(
+      `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFile.id)}?uploadType=media&supportsAllDrives=true&fields=id,name,mimeType,size,webViewLink,modifiedTime`,
+      blob,
+      accessToken,
+      "image/jpeg",
+      "PATCH",
+      onProgress,
+    ).catch((error) => { throw new Error(error.message || "Foto berita acara gagal menggantikan foto lama."); });
+    const fileId = String(result.id || existingFile.id || "");
+    if (!fileId) throw new Error("Google Drive tidak mengembalikan ID foto berita acara.");
+    return {
+      ...result,
+      id: fileId,
+      webViewLink: result.webViewLink || existingFile.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`,
+    };
+  }
+  const uploaded = await uploadSppPhotoToDrive({ dataUrl: compressed.dataUrl, name: fileName }, accessToken, {
+    folderId,
+    name: fileName,
+    description,
+    onUploadProgress: onProgress,
+  });
+  const fileId = String(uploaded?.id || uploaded?.driveFileId || "");
+  if (!fileId || fileId === "undefined" || fileId === "null") throw new Error("Google Drive tidak mengembalikan ID foto berita acara.");
+  return {
+    ...uploaded,
+    id: fileId,
+    webViewLink: uploaded.webViewLink || uploaded.driveUrl || `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`,
+  };
+}
+
+window.prepareAdminBeritaAcaraPhoto = function (event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith("image/")) {
+    event.target.value = "";
+    return showToast("Pilih file foto untuk berita acara", "error");
+  }
+  if (window.appState.adminBeritaAcaraPreviewUrl) URL.revokeObjectURL(window.appState.adminBeritaAcaraPreviewUrl);
+  const previewUrl = URL.createObjectURL(file);
+  window.appState.adminBeritaAcaraPreviewUrl = previewUrl;
+  const schoolId = document.getElementById("adminBeritaAcaraSchool")?.value || "";
+  const dateValue = document.getElementById("adminBeritaAcaraDate")?.value || "";
+  const item = getAdminBeritaAcaraSnapshotItems(dateValue).find((pm) => String(pm.pmId) === schoolId);
+  document.getElementById("adminBeritaAcaraPreviewTitle").textContent = item?.nama || "Pratinjau berita acara";
+  document.getElementById("adminBeritaAcaraPreviewImage").src = previewUrl;
+  document.getElementById("adminBeritaAcaraPreviewFileName").textContent = `${file.name} · ${(file.size / (1024 * 1024)).toFixed(2)} MB`;
+  document.getElementById("adminBeritaAcaraUploadProgress")?.classList.add("hidden");
+  const uploadButton = document.getElementById("adminBeritaAcaraConfirmUpload");
+  if (uploadButton) uploadButton.disabled = false;
+  const modal = document.getElementById("adminBeritaAcaraPreviewModal");
+  modal?.classList.remove("hidden");
+  modal?.classList.add("flex");
+};
+
+window.closeAdminBeritaAcaraPreview = function () {
+  if (window.appState.adminBeritaAcaraUploadInProgress) return;
+  const modal = document.getElementById("adminBeritaAcaraPreviewModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  if (window.appState.adminBeritaAcaraPreviewUrl) URL.revokeObjectURL(window.appState.adminBeritaAcaraPreviewUrl);
+  window.appState.adminBeritaAcaraPreviewUrl = null;
+  const image = document.getElementById("adminBeritaAcaraPreviewImage");
+  image?.removeAttribute("src");
+  const input = document.getElementById("adminBeritaAcaraPhoto");
+  if (input) input.value = "";
+};
+
+function setAdminBeritaAcaraUploadProgress(percent, message) {
+  const wrapper = document.getElementById("adminBeritaAcaraUploadProgress");
+  const bar = document.getElementById("adminBeritaAcaraUploadProgressBar");
+  const label = document.getElementById("adminBeritaAcaraUploadProgressText");
+  const value = document.getElementById("adminBeritaAcaraUploadProgressValue");
+  wrapper?.classList.remove("hidden");
+  const safePercent = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  window.appState.adminBeritaAcaraUploadPercent = safePercent;
+  bar?.classList.remove("bg-rose-500");
+  bar?.classList.add("bg-sky-600");
+  if (bar) bar.style.width = `${safePercent}%`;
+  if (label) label.textContent = message;
+  if (value) value.textContent = `${safePercent}%`;
+}
+
+window.closeAdminBeritaAcaraSuccess = function () {
+  const modal = document.getElementById("adminBeritaAcaraSuccessModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+};
+
+window.submitAdminBeritaAcara = async function (event) {
+  event?.preventDefault?.();
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengunggah berita acara", "error");
+  const schoolId = document.getElementById("adminBeritaAcaraSchool")?.value || "";
+  const dateValue = document.getElementById("adminBeritaAcaraDate")?.value || "";
+  const file = document.getElementById("adminBeritaAcaraPhoto")?.files?.[0];
+  const school = (window.appState.pms || []).find((pm) => String(pm.id) === schoolId);
+  const snapshotSchool = getAdminBeritaAcaraSnapshotItems(dateValue).find((pm) => String(pm.pmId) === schoolId);
+  if (!snapshotSchool) return showToast("Tujuan ini tidak ada pada rekap PM untuk tanggal yang dipilih", "error");
+  if (!dateValue || !file || !file.type.startsWith("image/")) return showToast("Pilih foto berita acara", "error");
+  const submitButton = document.getElementById("adminBeritaAcaraConfirmUpload");
+  const schoolName = String(snapshotSchool.nama || school?.nama || "Tujuan PM");
+  window.appState.adminBeritaAcaraUploadInProgress = true;
+  setButtonLoading(submitButton, true, "Mengunggah foto...");
+  setAdminBeritaAcaraUploadProgress(5, "Menyiapkan foto untuk diunggah...");
+  try {
+    const accessToken = window.appState.driveAccessToken || await authorizeGoogleDrive();
+    setAdminBeritaAcaraUploadProgress(15, "Memeriksa akses Google Drive...");
+    await verifySppDriveFolder(accessToken, ADMIN_BERITA_ACARA_DRIVE_FOLDER_ID);
+    const folderName = formatAdminBeritaAcaraFolderName(dateValue);
+    setAdminBeritaAcaraUploadProgress(28, `Mencari atau membuat folder ${folderName}...`);
+    const dateFolder = await findOrCreateAdminBeritaAcaraDateFolder(folderName, accessToken);
+    const safeSchoolName = schoolName
+      .trim()
+      .replace(/[\\/:*?"<>|]/g, "-")
+      .replace(/\s+/g, " ");
+    const fileName = `${safeSchoolName}.jpg`;
+    setAdminBeritaAcaraUploadProgress(38, `Mengunggah ${fileName}...`);
+    const uploaded = await uploadAdminBeritaAcaraPhoto(
+      file,
+      dateFolder.id,
+      fileName,
+      accessToken,
+      `Foto berita acara ${schoolName}, ${folderName}`,
+      (uploadPercent) => setAdminBeritaAcaraUploadProgress(38 + Math.round(uploadPercent * 0.52), `Mengunggah foto... ${uploadPercent}%`),
+    );
+    const uploadedFileId = String(uploaded?.id || uploaded?.driveFileId || "");
+    if (!uploadedFileId || uploadedFileId === "undefined" || uploadedFileId === "null") {
+      throw new Error("Foto tidak mendapat ID file dari Google Drive. Status belum ditandai selesai.");
+    }
+    const fileUrl = uploaded.webViewLink || uploaded.driveUrl || `https://drive.google.com/file/d/${encodeURIComponent(uploadedFileId)}/view`;
+    const assignedDriver = getPMDriverProfiles().find((driver) =>
+      normalizeAccountEmail(driver.email || driver.id) === normalizeAccountEmail(school?.driverId || school?.driverEmail || "") ||
+      (school?.driver && String(driver.name || "").trim().toLowerCase() === String(school.driver).trim().toLowerCase()) ||
+      (school?.platNomor && String(driver.platNomor || "").trim().toUpperCase() === String(school.platNomor).trim().toUpperCase())
+    );
+    const actor = auditActor();
+    const deliveryRecordId = `${dateValue}__${encodeURIComponent(schoolId)}`;
+    const deliveryRecord = {
+      date: dateValue,
+      pmId: schoolId,
+      pmName: schoolName,
+      jenis: String(snapshotSchool.jenis || school?.jenis || "PM"),
+      totalPenerima: Number(snapshotSchool.totalPenerima || 0),
+      driverId: assignedDriver ? normalizeAccountEmail(assignedDriver.email || assignedDriver.id) : "",
+      driverName: String(assignedDriver?.name || school.driver || ""),
+      driveFileId: uploadedFileId,
+      driveFileName: fileName,
+      driveFileUrl: fileUrl,
+      completedAt: new Date().toISOString(),
+      completedByEmail: actor.email,
+      completedByName: actor.name,
+    };
+    setAdminBeritaAcaraUploadProgress(94, "Foto berhasil diunggah. Menyimpan status distribusi...");
+    await setDoc(doc(db, "school_delivery_records", deliveryRecordId), deliveryRecord);
+    const existingRecordIndex = (window.appState.schoolDeliveryRecords || []).findIndex((record) => record.id === deliveryRecordId);
+    if (existingRecordIndex >= 0) window.appState.schoolDeliveryRecords[existingRecordIndex] = { id: deliveryRecordId, ...deliveryRecord };
+    else (window.appState.schoolDeliveryRecords ||= []).push({ id: deliveryRecordId, ...deliveryRecord });
+    window.appState.schoolDeliveryRecordsLoaded = true;
+    setAdminBeritaAcaraUploadProgress(100, "Upload selesai.");
+    document.getElementById("adminBeritaAcaraPhoto").value = "";
+    renderAdminBeritaAcaraPanel();
+    renderAdminBeritaAcaraDashboardAlert();
+    window.appState.adminBeritaAcaraUploadInProgress = false;
+    window.closeAdminBeritaAcaraPreview();
+    document.getElementById("adminBeritaAcaraSuccessTitle").textContent = "Berita acara berhasil diunggah";
+    document.getElementById("adminBeritaAcaraSuccessSchool").textContent = schoolName;
+    document.getElementById("adminBeritaAcaraSuccessDate").textContent = formatDateID(dateValue);
+    document.getElementById("adminBeritaAcaraSuccessDriveLink").href = fileUrl;
+    const successModal = document.getElementById("adminBeritaAcaraSuccessModal");
+    successModal?.classList.remove("hidden");
+    successModal?.classList.add("flex");
+  } catch (error) {
+    setAdminBeritaAcaraUploadProgress(Math.min(95, Number(window.appState.adminBeritaAcaraUploadPercent) || 5), error.message || "Foto berita acara gagal diunggah. Coba lagi.");
+    document.getElementById("adminBeritaAcaraUploadProgressBar")?.classList.replace("bg-sky-600", "bg-rose-500");
+    showDriveApiError(error);
+  } finally {
+    window.appState.adminBeritaAcaraUploadInProgress = false;
+    setButtonLoading(submitButton, false);
+  }
+};
+
+window.chooseAdminBeritaAcaraPhoto = function (pmId) {
+  if (!canEditOperationalData()) return showToast("Role Anda tidak dapat mengunggah berita acara", "error");
+  const dateValue = document.getElementById("adminBeritaAcaraDate")?.value || "";
+  const item = getAdminBeritaAcaraSnapshotItems(dateValue).find((pm) => String(pm.pmId) === String(pmId));
+  if (!item) return showToast("Tujuan tidak ditemukan pada rekap tanggal tersebut", "error");
+  const schoolField = document.getElementById("adminBeritaAcaraSchool");
+  const photoInput = document.getElementById("adminBeritaAcaraPhoto");
+  if (!schoolField || !photoInput) return;
+  schoolField.value = String(item.pmId);
+  photoInput.value = "";
+  photoInput.click();
 };
 
 window.renderAdminPosterPanel = function () {
@@ -4400,6 +5806,8 @@ window.changeAdminPosterPage = function (delta) {
 
 function renderAdminPwaDashboard() {
   if (!document.getElementById("adminDashboardPanel")) return;
+  renderAdminBeritaAcaraSchoolOptions();
+  renderAdminBeritaAcaraDashboardAlert();
   const periodStart = String(window.appState.attendanceConfig?.periodStart || "");
   const periodEnd = String(window.appState.attendanceConfig?.periodEnd || "");
   const periodRange = document.getElementById("adminPwaPeriodRange");
@@ -5011,6 +6419,8 @@ window.submitAdminArrival = async function (event) {
     batch.set(doc(db, itemCollection, String(item.id)), updatedItem);
     batch.set(inventoryRef, updatedInventoryItem);
     await batch.commit();
+    await writeDashboardAudit(itemCollection, String(item.id), "ubah", item, updatedItem);
+    await writeDashboardAudit("inventory_items", inventoryId, inventoryItem ? "ubah" : "tambah", inventoryItem || {}, updatedInventoryItem);
     parentItemSaved = true;
     const updatedItems = currentItems.map((entry) =>
       String(entry.id) === String(item.id) ? updatedItem : entry,
@@ -5267,7 +6677,7 @@ function renderConfiguredAppIcons() {
 
 window.renderSidebarBrandLogo = renderSidebarBrandLogo;
 window.addEventListener("storage", (event) => {
-  if (event.key === "mbgKitchenSettings") {
+  if (event.key === window.getKitchenSettingsStorageKey()) {
     renderSidebarBrandLogo();
     renderConfiguredAppIcons();
   }
@@ -5275,7 +6685,51 @@ window.addEventListener("storage", (event) => {
 window.addEventListener("mbg-kitchen-settings-updated", () => {
   renderSidebarBrandLogo();
   renderConfiguredAppIcons();
+  updateDashboardProcurementSummary();
+  renderApprovedStockModeSetting();
 });
+function renderApprovedStockModeSetting() {
+  const select = document.getElementById("approvedStockMode");
+  if (!select) return;
+  const isOperational = isOperationalPage();
+  select.closest("[data-approved-stock-settings]")?.classList.toggle("hidden", isOperational);
+  select.value = window.appState.kitchenSettings?.approvedItemStockMode === "automatic"
+    ? "automatic"
+    : "manual";
+  select.disabled = !canEditOperationalData();
+  document.getElementById("approvedStockModeHint")?.classList.toggle("hidden", !select.disabled);
+}
+
+window.saveApprovedStockMode = async function (value) {
+  if (!canEditOperationalData()) {
+    renderApprovedStockModeSetting();
+    return showToast("Role Anda tidak dapat mengubah pengaturan stok", "error");
+  }
+  const mode = value === "automatic" ? "automatic" : "manual";
+  const select = document.getElementById("approvedStockMode");
+  if (select) select.disabled = true;
+  try {
+    const current = window.appState.kitchenSettings || {};
+    const settings = {
+      ...current,
+      approvedItemStockMode: mode,
+      updatedAt: new Date().toISOString(),
+      updatedBy: normalizeAccountEmail(window.appState.user?.email),
+    };
+    await setDoc(doc(db, "app_settings", "organization"), settings, { merge: true });
+    window.appState.kitchenSettings = settings;
+    try { localStorage.setItem(window.getKitchenSettingsStorageKey(), JSON.stringify(settings)); } catch {}
+    window.dispatchEvent(new Event("mbg-kitchen-settings-updated"));
+    showToast(mode === "automatic"
+      ? "ACC akuntan berikutnya akan menambahkan barang ke stok"
+      : "Mode stok manual disimpan", "success");
+  } catch (error) {
+    renderApprovedStockModeSetting();
+    showToast(error.message || "Pengaturan stok gagal disimpan", "error");
+  } finally {
+    if (select) select.disabled = !canEditOperationalData();
+  }
+};
 window.saveKitchenSettingsToFirebase = async function (settings) {
   const savedSettings = {
     ...settings,
@@ -5302,7 +6756,7 @@ window.saveKitchenSettingsToFirebase = async function (settings) {
   }, { merge: true });
   window.appState.kitchenSettings = savedSettings;
   try {
-    localStorage.setItem("mbgKitchenSettings", JSON.stringify(savedSettings));
+    localStorage.setItem(window.getKitchenSettingsStorageKey(), JSON.stringify(savedSettings));
   } catch {}
   window.dispatchEvent(new Event("mbg-kitchen-settings-updated"));
   return savedSettings;
@@ -6801,6 +8255,32 @@ async function verifySppDriveFolder(accessToken, folderId = SPP_DRIVE_FOLDER_ID)
     );
 }
 
+function uploadDriveBlobWithProgress(url, blob, accessToken, mimeType, method = "PUT", onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open(method, url);
+    request.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+    request.setRequestHeader("Content-Type", mimeType || blob.type || "application/octet-stream");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+    };
+    request.onload = () => {
+      let result = {};
+      try { result = JSON.parse(request.responseText || "{}"); } catch {}
+      if (request.status === 401) clearDriveToken();
+      if (request.status < 200 || request.status >= 300) {
+        reject(new Error(result.error?.message || "Upload foto ke Google Drive gagal."));
+        return;
+      }
+      onProgress(100);
+      resolve(result);
+    };
+    request.onerror = () => reject(new Error("Koneksi terputus saat mengunggah foto ke Google Drive."));
+    request.onabort = () => reject(new Error("Upload foto dibatalkan."));
+    request.send(blob);
+  });
+}
+
 async function uploadSppPhotoToDrive(photo, accessToken, options = {}) {
   const dataUrl = String(photo.dataUrl || "");
   if (photo.driveFileId) return photo;
@@ -6859,20 +8339,22 @@ async function uploadSppPhotoToDrive(photo, accessToken, options = {}) {
   if (!uploadUrl)
     throw new Error("Google Drive tidak mengembalikan alamat upload foto.");
 
-  const uploadResponse = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": mimeType,
-    },
-    body: blob,
-  });
-  const driveFile = await uploadResponse.json().catch(() => ({}));
-  if (uploadResponse.status === 401) clearDriveToken();
-  if (!uploadResponse.ok)
-    throw new Error(
-      driveFile.error?.message || "Upload foto asli ke Google Drive gagal.",
-    );
+  const driveFile = options.onUploadProgress
+    ? await uploadDriveBlobWithProgress(uploadUrl, blob, accessToken, mimeType, "PUT", options.onUploadProgress)
+    : await (async () => {
+      const uploadResponse = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": mimeType,
+        },
+        body: blob,
+      });
+      const result = await uploadResponse.json().catch(() => ({}));
+      if (uploadResponse.status === 401) clearDriveToken();
+      if (!uploadResponse.ok) throw new Error(result.error?.message || "Upload foto asli ke Google Drive gagal.");
+      return result;
+    })();
   if (!driveFile.id)
     throw new Error("Google Drive tidak mengembalikan ID file foto.");
 
@@ -12107,10 +13589,12 @@ window.createPurchaseOrder = async function (event) {
         );
         queueWrites(transaction, goodsById);
       });
+      await writeDashboardAudit("purchase_orders", orderRef.id, "ubah", existingOrder, order);
     } else {
       const batch = writeBatch(db);
       queueWrites(batch, new Map());
       await batch.commit();
+      await writeDashboardAudit("purchase_orders", orderRef.id, "tambah", {}, order);
     }
     window.closePurchaseOrderModal();
     showToast(
@@ -12424,12 +13908,16 @@ function setupUsersListener() {
         );
       window.appState.usersLoaded = true;
       renderUsersTable();
+      renderPMCards();
+      renderDashboardOperationsPanels();
     },
     (error) => {
       console.error("Gagal memuat daftar pengguna:", error);
       window.appState.users = [];
       window.appState.usersLoaded = true;
       renderUsersTable();
+      renderPMCards();
+      renderDashboardOperationsPanels();
       showToast(
         "Daftar pengguna gagal dimuat. Periksa Firestore Rules.",
         "error",
@@ -12468,7 +13956,7 @@ function renderUsersTable() {
         const roleLabel = getRoleLabel(account.role);
         const accountKey = encodeURIComponent(account.id);
         return `<tr class="hover:bg-slate-50/80">
-        <td class="px-5 py-4 font-semibold text-slate-800">${escapeHtml(account.email || account.id)} ${isSelf ? '<span class="ml-1 text-[10px] text-sky-600">(Anda)</span>' : ""}</td>
+        <td class="px-5 py-4"><span class="block font-semibold text-slate-800">${escapeHtml(account.displayName || account.name || account.driverName || "Nama belum diisi")}${isSelf ? ' <span class="ml-1 text-[10px] text-sky-600">(Anda)</span>' : ""}</span><span class="mt-1 block text-[11px] text-slate-500">${escapeHtml(account.email || account.id)}</span></td>
         <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-[10px] font-bold ${account.role === USER_ROLES.SUPER_ADMIN ? "bg-violet-100 text-violet-700" : account.role === USER_ROLES.ASLAP ? "bg-emerald-100 text-emerald-700" : account.role === USER_ROLES.NUTRITIONIST ? "bg-amber-100 text-amber-700" : account.role === USER_ROLES.ACCOUNTANT ? "bg-indigo-100 text-indigo-700" : "bg-sky-100 text-sky-700"}">${roleLabel}</span></td>
         <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-[10px] font-bold ${account.active === true ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}">${account.active === true ? "Aktif" : "Nonaktif"}</span></td>
         <td class="px-5 py-4 text-slate-500">${escapeHtml(account.createdAt ? formatDateID(String(account.createdAt).slice(0, 10)) : "-")}</td>
@@ -12519,6 +14007,7 @@ window.openAppUserModal = function (email = "") {
   document.getElementById("appUserOriginalEmail").value = "";
   document.getElementById("appUserEmail").disabled = false;
   document.getElementById("appUserEmail").value = "";
+  document.getElementById("appUserDisplayName").value = "";
   document.getElementById("appUserRole").value = USER_ROLES.LOGISTICS;
   document.getElementById("appUserDriverName").value = "";
   document.getElementById("appUserDriverPhone").value = "";
@@ -12531,6 +14020,7 @@ window.openAppUserModal = function (email = "") {
     document.getElementById("appUserOriginalEmail").value = account.id;
     document.getElementById("appUserEmail").value = account.email || account.id;
     document.getElementById("appUserEmail").disabled = true;
+    document.getElementById("appUserDisplayName").value = account.displayName || account.name || account.driverName || "";
     document.getElementById("appUserRole").value =
       account.role || USER_ROLES.LOGISTICS;
     document.getElementById("appUserActive").checked = account.active === true;
@@ -12575,6 +14065,7 @@ window.saveAppUser = async function (event) {
   const email = normalizeAccountEmail(
     document.getElementById("appUserEmail").value,
   );
+  const displayName = String(document.getElementById("appUserDisplayName").value || "").trim();
   const originalEmail = document.getElementById("appUserOriginalEmail").value;
   const role = document.getElementById("appUserRole").value;
   const active = document.getElementById("appUserActive").checked;
@@ -12582,6 +14073,7 @@ window.saveAppUser = async function (event) {
   const driverPhone = document.getElementById("appUserDriverPhone").value.trim();
   const platNomor = document.getElementById("appUserDriverPlate").value.trim().toUpperCase();
   if (
+    !displayName ||
     !email ||
     !email.includes("@") ||
     !Object.values(USER_ROLES).includes(role)
@@ -12629,10 +14121,11 @@ window.saveAppUser = async function (event) {
       doc(db, "app_users", originalEmail || email),
       {
         email,
+        displayName,
         role,
         active,
         ...(role === USER_ROLES.DRIVER
-          ? { driverName, driverPhone, platNomor }
+          ? { driverName: driverName || displayName, driverPhone, platNomor }
           : { driverName: deleteField(), driverPhone: deleteField(), platNomor: deleteField() }),
         updatedAt: now,
         ...(existing
@@ -12855,6 +14348,31 @@ function formatRouteDuration(seconds) {
     : `${totalMinutes} menit`;
 }
 
+function getPMDataIssues(pm) {
+  const issues = [];
+  if (!String(pm?.nama || "").trim()) issues.push("Nama belum diisi");
+  if (!String(pm?.lokasi || "").trim()) issues.push("Lokasi belum diisi");
+  if (!getPMCoordinates(pm)) issues.push("Koordinat belum lengkap");
+  if (pm?.jenis === "B3") {
+    const kaderEmail = normalizeAccountEmail(pm.emailKader || pm.kaderEmail || pm.picEmail);
+    if (!kaderEmail) issues.push("Email kader B3 belum ditambahkan");
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(kaderEmail)) issues.push("Format email kader B3 tidak valid");
+  } else if (!normalizeAccountEmailList(pm?.picEmails?.length ? pm.picEmails : pm?.picEmail).length) {
+    issues.push("Email PIC belum ditambahkan");
+  }
+  if (getPMTotal({ ...pm, status: "Aktif" }) <= 0) issues.push("Jumlah penerima belum diisi");
+  return issues;
+}
+
+function getPMPicAccountState(email) {
+  if (!window.appState.usersLoaded) return { label: "Status akun belum dicek", tone: "slate" };
+  const account = (window.appState.users || []).find((item) => normalizeAccountEmail(item.id || item.email) === email);
+  if (!account) return { label: "Akun belum dibuat", tone: "amber" };
+  if (account.active === false) return { label: "Akun nonaktif", tone: "rose" };
+  if (account.role !== USER_ROLES.SCHOOL_PIC) return { label: "Periksa role akun", tone: "amber" };
+  return { label: "Akun PIC aktif", tone: "emerald" };
+}
+
 function renderPMCards() {
   const container = document.getElementById("pmCardsContainer");
   if (!container) return;
@@ -12881,20 +14399,33 @@ function renderPMCards() {
     window.appState.pmRouteMetrics?.key === routeRequest?.key
       ? window.appState.pmRouteMetrics
       : null;
-  const inactivePMs = window.appState.pms.filter(
-    (pm) => pm.status === "Nonaktif",
-  );
-
   if (!window.appState.pmsLoaded) {
     container.innerHTML = `<div class="md:col-span-2 lg:col-span-3 rounded-2xl border border-sky-100 bg-white py-10 text-center text-sm font-medium text-sky-700"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat data penerima manfaat dari Firebase...</div>`;
     return;
   }
 
-  const activePMs = window.appState.pms.filter(
-    (pm) => (pm.status || "Aktif") === "Aktif",
-  );
-  if (!activePMs.length && !inactivePMs.length) {
-    container.innerHTML = `<div class="md:col-span-2 lg:col-span-3 text-center py-10 text-sm text-slate-400">Belum ada data penerima manfaat</div>`;
+  const search = String(document.getElementById("pmListSearch")?.value || "").trim().toLocaleLowerCase("id");
+  const typeFilter = document.getElementById("pmFilterType")?.value || "all";
+  const statusFilter = document.getElementById("pmFilterStatus")?.value || "Aktif";
+  const completenessFilter = document.getElementById("pmFilterCompleteness")?.value || "all";
+  const filteredPMs = window.appState.pms.filter((pm) => {
+    const emails = pm.jenis === "B3"
+      ? [normalizeAccountEmail(pm.emailKader || pm.kaderEmail || pm.picEmail)].filter(Boolean)
+      : normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail);
+    const searchable = [pm.nama, pm.lokasi, pm.jenis, ...emails].join(" ").toLocaleLowerCase("id");
+    const isActive = (pm.status || "Aktif") === "Aktif";
+    const isComplete = getPMDataIssues(pm).length === 0;
+    return (!search || searchable.includes(search))
+      && (typeFilter === "all" || pm.jenis === typeFilter)
+      && (statusFilter === "all" || (isActive ? "Aktif" : "Nonaktif") === statusFilter)
+      && (completenessFilter === "all" || (completenessFilter === "complete" ? isComplete : !isComplete));
+  });
+  const activePMs = filteredPMs.filter((pm) => (pm.status || "Aktif") === "Aktif");
+  const inactivePMs = filteredPMs.filter((pm) => (pm.status || "Aktif") === "Nonaktif");
+  const countLabel = document.getElementById("pmListCount");
+  if (countLabel) countLabel.textContent = `${filteredPMs.length} dari ${window.appState.pms.length} PM`;
+  if (!filteredPMs.length) {
+    container.innerHTML = `<div class="md:col-span-2 xl:col-span-3 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center text-sm text-slate-500"><i class="fa-solid fa-magnifying-glass mb-2 block text-lg text-slate-300"></i>${window.appState.pms.length ? "Tidak ada PM yang cocok dengan pencarian atau filter." : "Belum ada data penerima manfaat."}</div>`;
     return;
   }
 
@@ -12915,10 +14446,28 @@ function renderPMCards() {
             const mitraIncentive = (cardTotal + samplePortions) * 2000;
             const picIncentiveRate = getPicIncentiveRate(cardTotal + samplePortions);
             const picIncentiveSummary = getPMSchoolIncentiveSummary(pm.id);
+            const b3KaderIncentive = pm.jenis === "B3"
+              ? getB3KaderIncentiveRate(cardTotal)
+              : 0;
+            const b3KaderSummary = pm.jenis === "B3" ? getB3KaderIncentiveSummary(pm.id) : null;
             const picPeriodLabel = picIncentiveSummary.start && picIncentiveSummary.end
               ? `${formatDateID(picIncentiveSummary.start)} – ${formatDateID(picIncentiveSummary.end)}`
               : "Periode aktif belum diatur";
             const pmCoordinates = getPMCoordinates(pm);
+            const pmDataIssues = getPMDataIssues(pm);
+            const pmPicEmails = normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail);
+            const pmKaderEmail = normalizeAccountEmail(pm.emailKader || pm.kaderEmail || pm.picEmail);
+            const pmPicEmailStatus = pm.jenis === "B3"
+              ? (pmKaderEmail
+                ? `<div class="flex min-w-0 items-center justify-between gap-2"><span class="min-w-0 truncate text-[10px] text-slate-600" title="${escapeHtml(pmKaderEmail)}"><i class="fa-solid fa-envelope mr-1 text-emerald-600"></i>${escapeHtml(pmKaderEmail)}</span><span class="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-700">Email kader</span></div>`
+                : '<p class="text-[10px] font-semibold text-rose-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Email kader belum ditambahkan</p>')
+              : pmPicEmails.length
+              ? pmPicEmails.map((email) => {
+                  const state = getPMPicAccountState(email);
+                  const toneClass = { emerald: "bg-emerald-50 text-emerald-700", amber: "bg-amber-50 text-amber-700", rose: "bg-rose-50 text-rose-700", slate: "bg-slate-100 text-slate-600" }[state.tone] || "bg-slate-100 text-slate-600";
+                  return `<div class="flex min-w-0 items-center justify-between gap-2"><span class="min-w-0 truncate text-[10px] text-slate-600" title="${escapeHtml(email)}"><i class="fa-solid fa-envelope mr-1 text-sky-600"></i>${escapeHtml(email)}</span><span class="shrink-0 rounded-full px-2 py-1 text-[9px] font-bold ${toneClass}">${escapeHtml(state.label)}</span></div>`;
+                }).join("")
+              : '<p class="text-[10px] font-semibold text-rose-700"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Email PIC belum ditambahkan</p>';
             const routeMetric = routeMetrics?.byId?.[String(pm.id)];
             const routeIsLoading = Boolean(
               routeRequest &&
@@ -12958,11 +14507,15 @@ function renderPMCards() {
             <span class="pm-status pm-status-on"><i class="fa-solid fa-circle"></i>Aktif</span>
           </div>
           <div class="pm-card-title">
-            <div><h4>${pm.nama || "-"}</h4><p><i class="fa-solid fa-location-dot"></i>${pm.lokasi || "Lokasi belum diisi"}</p></div>
+            <div><h4>${escapeHtml(pm.nama || "-")}</h4><p><i class="fa-solid fa-location-dot"></i>${escapeHtml(pm.lokasi || "Lokasi belum diisi")}</p></div>
             <div class="pm-total"><b>${(cardTotal + samplePortions).toLocaleString("id-ID")}</b><span>Total Porsi</span></div>
           </div>
+          <section class="mt-3 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3" aria-label="${pm.jenis === "B3" ? "Email kader B3" : "Status akun PIC"}"><div class="flex items-center justify-between gap-2"><span class="text-[10px] font-bold uppercase tracking-wide text-slate-500">${pm.jenis === "B3" ? "Email kader B3" : "Akun PIC"}</span><span class="rounded-full bg-white px-2 py-1 text-[9px] font-bold text-slate-600">${pm.jenis === "B3" ? (pmKaderEmail ? "1 email" : "0 email") : `${pmPicEmails.length} email`}</span></div><div class="space-y-1.5">${pmPicEmailStatus}</div></section>
+          ${pmDataIssues.length ? `<div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2"><p class="text-[10px] font-bold text-amber-800"><i class="fa-solid fa-circle-exclamation mr-1"></i>${pmDataIssues.length} data perlu dilengkapi</p><p class="mt-1 text-[10px] leading-4 text-amber-700">${pmDataIssues.map(escapeHtml).join(" · ")}</p></div>` : `<p class="mt-3 text-[10px] font-semibold text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i>Data PM lengkap</p>`}
           <div class="pm-card-stats">${stats}${samplePortions ? `<div><b>${samplePortions}</b><span>Porsi sampel</span></div>` : ""}</div>
-          <div class="pm-card-incentive"><div><span>Insentif PIC Sekolah / hari aktif</span><small>${(cardTotal + samplePortions).toLocaleString("id-ID")} porsi · ${picIncentiveSummary.days} hari · Total periode ${formatRupiah(picIncentiveSummary.total)} (${picPeriodLabel})</small></div><b>${formatRupiah(picIncentiveRate)}</b></div>
+          ${pm.jenis === "B3"
+            ? `<div class="pm-card-incentive border-emerald-200 bg-emerald-50"><div><span>Insentif PIC Kader B3 / hari aktif</span><small>${cardTotal.toLocaleString("id-ID")} PM · ${b3KaderSummary.days} hari · Total periode ${formatRupiah(b3KaderSummary.total)} · Tarif 0–100: Rp60.000, 101–300: Rp150.000, 301+: Rp250.000</small></div><b>${formatRupiah(b3KaderIncentive)}</b></div>`
+            : `<div class="pm-card-incentive"><div><span>Insentif PIC Sekolah / hari aktif</span><small>${(cardTotal + samplePortions).toLocaleString("id-ID")} porsi · ${picIncentiveSummary.days} hari · Total periode ${formatRupiah(picIncentiveSummary.total)} (${picPeriodLabel})</small></div><b>${formatRupiah(picIncentiveRate)}</b></div>`}
           <p class="pm-card-breakdown">${breakdown}</p>
           <div class="pm-card-coordinates"><i class="fa-solid fa-location-crosshairs"></i>${pm.latitude ?? "-"}, ${pm.longitude ?? "-"}</div>
           <div class="pm-card-travel"><div class="pm-travel-icon"><i class="fa-solid fa-route"></i></div><div class="pm-travel-content"><span class="pm-travel-label">Rute perjalanan</span><p class="pm-travel-info">${travelInfo}</p>${directionUrl ? `<a class="pm-direction-button" href="${directionUrl}" target="_blank" rel="noopener"><i class="fa-solid fa-diamond-turn-right"></i><span>Buka petunjuk arah</span><i class="fa-solid fa-arrow-up-right-from-square pm-direction-external"></i></a>` : ""}</div></div>
@@ -12975,7 +14528,7 @@ function renderPMCards() {
       `;
           })
           .join("")
-      : '<div class="md:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-white py-6 text-center text-sm text-slate-500">Tidak ada PM aktif saat ini.</div>'
+      : ""
   }${inactivePMs.length ? `<div class="md:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-100 p-4"><h3 class="text-xs font-bold text-slate-700">PM Nonaktif (${inactivePMs.length})</h3><div class="mt-2 space-y-2">${inactivePMs.map((pm) => `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-xs"><div><strong>${escapeHtml(pm.nama || "PM")}</strong><p class="mt-1 text-[10px] text-slate-500">Catatan: ${escapeHtml(pm.catatanNonaktif || "Tidak ada catatan")}${pm.dinonaktifkanPada ? `  -  ${new Date(pm.dinonaktifkanPada).toLocaleDateString("id-ID", { dateStyle: "medium" })}` : ""}</p></div><button onclick="togglePMStatus('${escapeHtml(pm.id)}')" class="rounded-lg bg-emerald-50 px-3 py-2 text-[10px] font-bold text-emerald-700"><i class="fa-solid fa-rotate-left mr-1"></i>Aktifkan kembali</button></div>`).join("")}</div></div>` : ""}`;
 }
 
@@ -13035,6 +14588,11 @@ function renderPMMap() {
   }
 
   window.appState.pmMapMarkers.clearLayers();
+  window.appState.pmMapMarkerById = {};
+  window.appState.pmMapSearchResults = window.appState.pms
+    .filter((pm) => (pm.status || "Aktif") === "Aktif")
+    .map((pm) => ({ id: String(pm.id), label: `${pm.nama || "PM tanpa nama"} — ${pm.lokasi || "Lokasi belum diisi"}`, jenis: pm.jenis || "PM", hasCoordinates: Boolean(getPMCoordinates(pm)) }));
+  renderPMMapSearchResults();
   const bounds = [];
   const kitchen = getKitchenLocation();
   const mapNote = document.getElementById("pmMapNote");
@@ -13081,11 +14639,12 @@ function renderPMMap() {
         iconAnchor: [18, 42],
         popupAnchor: [0, -38],
       });
-      window.L.marker([latitude, longitude], { icon: markerIcon })
+      const pmMarker = window.L.marker([latitude, longitude], { icon: markerIcon })
         .bindPopup(
-          `<div class="pm-map-popup"><strong>${pm.nama || "Penerima Manfaat"}</strong><span>${pm.jenis || "PM"} &middot; ${pm.lokasi || "-"}</span><b>${(getPMTotal(pm) + getPorsiSampelPM(pm)).toLocaleString("id-ID")} porsi total</b><button onclick="editPM('${pm.id}')">Edit data</button></div>`,
+          `<div class="pm-map-popup"><strong>${escapeHtml(pm.nama || "Penerima Manfaat")}</strong><span>${escapeHtml(pm.jenis || "PM")} &middot; ${escapeHtml(pm.lokasi || "-")}</span><b>${(getPMTotal(pm) + getPorsiSampelPM(pm)).toLocaleString("id-ID")} porsi total</b><button onclick="editPM('${escapeHtml(pm.id)}')">Edit data</button></div>`,
         )
         .addTo(window.appState.pmMapMarkers);
+      window.appState.pmMapMarkerById[String(pm.id)] = pmMarker;
       bounds.push([latitude, longitude]);
     });
 
@@ -13096,6 +14655,56 @@ function renderPMMap() {
   }
   setTimeout(() => window.appState.pmMap?.invalidateSize(), 100);
 }
+
+window.renderPMMapSearchResults = function () {
+  const input = document.getElementById("pmMapSearch");
+  const results = document.getElementById("pmMapSearchResults");
+  if (!input || !results) return;
+  const query = input.value.trim().toLocaleLowerCase("id");
+  if (!query) {
+    results.innerHTML = "";
+    results.classList.add("hidden");
+    return;
+  }
+  const matching = window.appState.pmMapSearchResults
+    .filter((item) => `${item.label} ${item.jenis}`.toLocaleLowerCase("id").includes(query))
+    .slice(0, 7);
+  results.innerHTML = matching.length
+    ? matching.map((item) => `<button type="button" data-pm-id="${escapeHtml(item.id)}" onclick="focusPMOnMap(this.dataset.pmId)" class="flex w-full items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-left last:border-0 hover:bg-sky-50"><span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${item.jenis === "B3" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700"}"><i class="fa-solid ${item.jenis === "B3" ? "fa-people-group" : "fa-school"}"></i></span><span class="min-w-0 flex-1"><strong class="block truncate text-xs text-slate-800">${escapeHtml(item.label.split(" — ")[0])}</strong><small class="block truncate text-[10px] text-slate-500">${escapeHtml(item.jenis)} · ${escapeHtml(item.label.split(" — ")[1] || "Lokasi belum diisi")}</small></span><i class="fa-solid ${item.hasCoordinates ? "fa-location-crosshairs text-sky-600" : "fa-triangle-exclamation text-amber-500"} text-xs"></i></button>`).join("")
+    : '<p class="px-3 py-4 text-center text-xs text-slate-500">PM tidak ditemukan.</p>';
+  results.classList.remove("hidden");
+};
+
+window.focusPMOnMap = function (pmId) {
+  const pm = window.appState.pms.find((item) => String(item.id) === String(pmId));
+  const marker = window.appState.pmMapMarkerById[String(pmId)];
+  const coordinates = pm && getPMCoordinates(pm);
+  const results = document.getElementById("pmMapSearchResults");
+  if (results) results.classList.add("hidden");
+  if (!pm || !coordinates || !marker) {
+    showToast("PM ini belum memiliki koordinat yang valid untuk ditampilkan di peta.", "error");
+    return;
+  }
+  const section = document.getElementById("pmMapSection");
+  section?.scrollIntoView({ behavior: "smooth", block: "center" });
+  window.appState.pmMap?.setView([coordinates.latitude, coordinates.longitude], Math.max(window.appState.pmMap.getZoom(), 14), { animate: true });
+  window.setTimeout(() => marker.openPopup(), 300);
+  const input = document.getElementById("pmMapSearch");
+  if (input) input.value = `${pm.nama || "PM tanpa nama"} — ${pm.lokasi || "Lokasi belum diisi"}`;
+};
+
+window.togglePMMapSize = function () {
+  const map = document.getElementById("pmMap");
+  const button = document.getElementById("pmMapSizeBtn");
+  if (!map || !button) return;
+  const expanded = map.dataset.expanded !== "true";
+  map.dataset.expanded = String(expanded);
+  map.style.height = expanded ? "65vh" : "12rem";
+  button.innerHTML = expanded
+    ? '<i class="fa-solid fa-down-left-and-up-right-to-center mr-1"></i>Ringkas peta'
+    : '<i class="fa-solid fa-up-right-and-down-left-from-center mr-1"></i>Perbesar peta';
+  window.setTimeout(() => window.appState.pmMap?.invalidateSize(), 320);
+};
 
 function renderPMSummary() {
   const container = document.getElementById("pmSummaryContainer");
@@ -13180,6 +14789,11 @@ function renderPMSummary() {
     ? `${formatDateID(picIncentiveSummary.start)} – ${formatDateID(picIncentiveSummary.end)}`
     : "Periode aktif belum diatur";
   container.insertAdjacentHTML("beforeend", `<div class="bg-white p-5 rounded-2xl border border-indigo-200 shadow-sm"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Insentif PIC Sekolah</p><p class="text-2xl font-extrabold text-indigo-700 mt-2">${formatRupiah(picIncentiveSummary.total)}</p><p class="text-[11px] text-slate-500 mt-1">${picIncentiveSummary.days.toLocaleString("id-ID")} hari aktif sekolah · ${picPeriodLabel}</p></div>`);
+  const b3KaderSummary = getB3KaderIncentiveSummary();
+  const b3PeriodLabel = b3KaderSummary.start && b3KaderSummary.end
+    ? `${formatDateID(b3KaderSummary.start)} – ${formatDateID(b3KaderSummary.end)}`
+    : "Periode aktif belum diatur";
+  container.insertAdjacentHTML("beforeend", `<div class="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Insentif PIC Kader B3</p><p class="text-2xl font-extrabold text-emerald-700 mt-2">${formatRupiah(b3KaderSummary.total)}</p><p class="text-[11px] text-slate-500 mt-1">${b3KaderSummary.days.toLocaleString("id-ID")} hari aktif · ${b3PeriodLabel}. Tarif per PM: 0–100 Rp60.000, 101–300 Rp150.000, 301+ Rp250.000.</p></div>`);
 }
 
 function buildDailyPMSnapshot(pms, date) {
@@ -13203,10 +14817,12 @@ function buildDailyPMSnapshot(pms, date) {
       const totalPenerima = getPMTotal(pm);
       const jumlahSampel = getPorsiSampelPM(pm);
       const totalPorsiInsentif = totalPenerima + jumlahSampel;
+      const emailKader = pm.jenis === "B3" ? normalizeAccountEmail(pm.emailKader || pm.kaderEmail || pm.picEmail) : "";
       return {
         pmId: String(pm.id),
-        picEmail: normalizeAccountEmail(pm.picEmail),
-        picEmails: normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail),
+        picEmail: pm.jenis === "B3" ? "" : normalizeAccountEmail(pm.picEmail),
+        picEmails: pm.jenis === "B3" ? [] : normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail),
+        emailKader,
         nama: pm.nama || "PM tanpa nama",
         jenis: pm.jenis || "PM",
         totalPenerima,
@@ -13217,6 +14833,7 @@ function buildDailyPMSnapshot(pms, date) {
         pagu: porsiBesar * 10000 + porsiKecil * 8000,
         paguOperasional: totalPorsiInsentif * 3000,
         insentifMitra: totalPorsiInsentif * 2000,
+        insentifKaderB3: pm.jenis === "B3" ? getB3KaderIncentiveRate(totalPenerima) : 0,
       };
     });
   const porsiBesar = pmDetails.reduce((sum, item) => sum + item.porsiBesar, 0);
@@ -13243,6 +14860,7 @@ function buildDailyPMSnapshot(pms, date) {
     totalPagu: porsiBesar * 10000 + porsiKecil * 8000,
     totalPaguOperasional: totalPorsiInsentif * 3000,
     totalInsentifMitra: totalPorsiInsentif * 2000,
+    totalInsentifKaderB3: pmDetails.reduce((sum, item) => sum + Number(item.insentifKaderB3 || 0), 0),
     pmDetails,
     updatedAt: new Date().toISOString(),
     updatedBy: normalizeAccountEmail(window.appState.user?.email),
@@ -13273,6 +14891,14 @@ function getPicIncentiveRate(totalPortions) {
   if (portions > 500) return 50000;
   if (portions >= 100) return 30000;
   return 20000;
+}
+
+function getB3KaderIncentiveRate(totalPenerima) {
+  const recipients = Number(totalPenerima) || 0;
+  if (recipients <= 0) return 0;
+  if (recipients <= 100) return 60000;
+  if (recipients <= 300) return 150000;
+  return 250000;
 }
 
 function getActivePMSchoolIncentivePeriod() {
@@ -13306,10 +14932,35 @@ function getPMSchoolIncentiveSummary(pmId = "") {
   };
 }
 
+function getB3KaderIncentiveSummary(pmId = "") {
+  const { start, end } = getActivePMSchoolIncentivePeriod();
+  if (!start || !end) return { total: 0, days: 0, start, end };
+  const currentPms = new Map((window.appState.pms || []).map((pm) => [String(pm.id), pm]));
+  const rows = [];
+  for (const record of window.appState.pmDailyHistory || []) {
+    const date = String(record.date || record.id || "");
+    if (date < start || date > end) continue;
+    for (const detail of Array.isArray(record.pmDetails) ? record.pmDetails : []) {
+      const id = String(detail.pmId || "");
+      if (pmId && id !== String(pmId)) continue;
+      if ((detail.jenis || currentPms.get(id)?.jenis) !== "B3") continue;
+      rows.push({ date, id, amount: Number.isFinite(Number(detail.insentifKaderB3))
+        ? Number(detail.insentifKaderB3)
+        : getB3KaderIncentiveRate(detail.totalPenerima) });
+    }
+  }
+  return {
+    total: rows.reduce((sum, row) => sum + row.amount, 0),
+    days: new Set(rows.map((row) => `${row.id}|${row.date}`)).size,
+    start,
+    end,
+  };
+}
+
 const pmSchoolIncentiveSyncCache = new Set();
 async function persistPMSchoolIncentiveRows(record) {
   if (!record?.date || !Array.isArray(record.pmDetails)) return;
-  const rows = record.pmDetails.filter((item) => item.picEmail && item.pmId).map((item) => ({
+  const rows = record.pmDetails.filter((item) => item.jenis !== "B3" && item.picEmail && item.pmId).map((item) => ({
     ...item,
     syncKey: `${record.date}|${item.pmId}|${normalizeAccountEmailList(item.picEmails?.length ? item.picEmails : item.picEmail).join(",")}|${Number(item.totalPorsiInsentif || 0)}|${record.updatedAt || ""}`,
   })).filter((item) => !pmSchoolIncentiveSyncCache.has(item.syncKey));
@@ -13349,7 +15000,7 @@ async function syncPMSchoolIncentiveHistory() {
     return date >= start && date <= end;
   });
   for (const record of records) {
-    const details = (Array.isArray(record.pmDetails) ? record.pmDetails : []).map((item) => {
+    const details = (Array.isArray(record.pmDetails) ? record.pmDetails : []).filter((item) => item.jenis !== "B3" && currentPms.get(String(item.pmId))?.jenis !== "B3").map((item) => {
       const pm = currentPms.get(String(item.pmId));
       const picEmails = normalizeAccountEmailList(item.picEmails?.length ? item.picEmails : pm?.picEmails?.length ? pm.picEmails : item.picEmail || pm?.picEmail || "");
       return { ...item, picEmails, picEmail: item.picEmail || picEmails[0] || "" };
@@ -13363,25 +15014,48 @@ async function syncPMSchoolIncentiveHistory() {
   }
 }
 
+window.pmHistoryPage = Math.max(1, Number(window.pmHistoryPage) || 1);
+const PM_HISTORY_PAGE_SIZE = 10;
+
+window.setPMHistoryPage = function (page) {
+  const requestedPage = Math.max(1, Number(page) || 1);
+  window.pmHistoryPage = requestedPage;
+  renderPMHistory();
+};
+
 function renderPMHistory(error = null) {
   const tbody = document.getElementById("pmHistoryRows");
   if (!tbody) return;
+  const pagination = document.getElementById("pmHistoryPagination");
+  const hidePagination = () => {
+    if (pagination) {
+      pagination.innerHTML = "";
+      pagination.classList.add("hidden");
+    }
+  };
   const dateInput = document.getElementById("pmHistoryDate");
   if (dateInput && !dateInput.value) dateInput.value = getLocalDateString();
   if (!window.appState.pmDailyHistoryLoaded) {
     tbody.innerHTML = '<tr><td colspan="10" class="px-5 py-8 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Memuat riwayat PM...</td></tr>';
+    hidePagination();
     return;
   }
   if (error) {
     tbody.innerHTML = '<tr><td colspan="10" class="px-5 py-8 text-center text-rose-600">Riwayat tidak dapat dimuat. Periksa aturan Firestore koleksi pm_daily_history.</td></tr>';
+    hidePagination();
     return;
   }
   const records = [...(window.appState.pmDailyHistory || [])].sort((a, b) => String(b.date || b.id).localeCompare(String(a.date || a.id)));
   if (!records.length) {
     tbody.innerHTML = '<tr><td colspan="10" class="px-5 py-8 text-center text-slate-400">Belum ada rekap harian. Simpan data PM atau tekan "Rekap hari ini".</td></tr>';
+    hidePagination();
     return;
   }
-  tbody.innerHTML = records.map((record) => {
+  const pageCount = Math.max(1, Math.ceil(records.length / PM_HISTORY_PAGE_SIZE));
+  window.pmHistoryPage = Math.min(Math.max(1, Number(window.pmHistoryPage) || 1), pageCount);
+  const pageStart = (window.pmHistoryPage - 1) * PM_HISTORY_PAGE_SIZE;
+  const visibleRecords = records.slice(pageStart, pageStart + PM_HISTORY_PAGE_SIZE);
+  tbody.innerHTML = visibleRecords.map((record) => {
     const date = String(record.date || record.id || "");
     const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(date)
       ? new Date(`${date}T00:00:00`).toLocaleDateString("id-ID", { dateStyle: "long" })
@@ -13400,6 +15074,17 @@ function renderPMHistory(error = null) {
       : "?";
     return `<tr class="border-t border-slate-100 align-top"><td class="px-5 py-3 font-semibold text-slate-700">${escapeHtml(dateLabel)}${detailMarkup}</td><td class="px-5 py-3 text-right">${Number(record.pmCount || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold">${Number(record.totalPenerima || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold text-violet-700">${totalSamples.toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right">${Number(record.porsiBesar || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right">${Number(record.porsiKecil || 0).toLocaleString("id-ID")}</td><td class="px-5 py-3 text-right font-semibold text-amber-700">${formatRupiah(record.totalPagu || 0)}</td><td class="px-5 py-3 text-right font-semibold text-orange-700">${formatRupiah(totalOperationalBudget)}</td><td class="px-5 py-3 text-right font-semibold text-emerald-700">${formatRupiah(record.totalInsentifMitra || 0)}</td><td class="px-5 py-3 text-right">${deleteButton}</td></tr>`;
   }).join("");
+  if (pagination) {
+    const firstRecord = pageStart + 1;
+    const lastRecord = Math.min(pageStart + PM_HISTORY_PAGE_SIZE, records.length);
+    const pageButton = (page, label, active = false, disabled = false, ariaLabel = label) => `<button type="button" onclick="setPMHistoryPage(${page})" aria-label="${escapeHtml(ariaLabel)}" ${active ? 'aria-current="page"' : ""} ${disabled ? "disabled" : ""} class="min-h-9 min-w-9 rounded-lg border px-3 text-xs font-semibold transition ${active ? "border-sky-600 bg-sky-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"} disabled:cursor-not-allowed disabled:opacity-40">${label}</button>`;
+    const pageButtons = [];
+    const windowStart = Math.max(1, Math.min(window.pmHistoryPage - 2, pageCount - 4));
+    const windowEnd = Math.min(pageCount, windowStart + 4);
+    for (let page = windowStart; page <= windowEnd; page += 1) pageButtons.push(pageButton(page, page, page === window.pmHistoryPage, false, `Halaman ${page}`));
+    pagination.innerHTML = `<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><p class="text-[11px] text-slate-500">Menampilkan <span class="font-semibold text-slate-700">${firstRecord}–${lastRecord}</span> dari <span class="font-semibold text-slate-700">${records.length}</span> rekap</p><nav class="flex items-center justify-center gap-1.5" aria-label="Pagination riwayat PM">${pageButton(window.pmHistoryPage - 1, '<i class="fa-solid fa-chevron-left"></i>', false, window.pmHistoryPage === 1, "Halaman sebelumnya")}${pageButtons.join("")}${pageButton(window.pmHistoryPage + 1, '<i class="fa-solid fa-chevron-right"></i>', false, window.pmHistoryPage === pageCount, "Halaman berikutnya")}</nav></div>`;
+    pagination.classList.remove("hidden");
+  }
 }
 
 window.deleteDailyPMSnapshot = async function (date) {
@@ -13607,6 +15292,25 @@ window.removePMPicEmail = function (email) {
   window.renderPMPicEmailChips(current.filter((item) => item !== normalizeAccountEmail(email)));
 };
 
+function updatePMEmailFieldVisibility() {
+  const isB3 = document.getElementById("inputJenisPM")?.value === "B3";
+  const picWrap = document.getElementById("pmPicEmailWrap");
+  const kaderWrap = document.getElementById("pmKaderEmailWrap");
+  const picInput = document.getElementById("inputPicEmailPM");
+  const kaderInput = document.getElementById("inputKaderEmailPM");
+  const picDraft = document.getElementById("pmPicEmailDraft");
+  const picAddButton = document.getElementById("pmPicEmailAddBtn");
+  picWrap?.classList.toggle("hidden", isB3);
+  kaderWrap?.classList.toggle("hidden", !isB3);
+  if (picInput) picInput.disabled = isB3;
+  if (picDraft) picDraft.disabled = isB3;
+  if (picAddButton) picAddButton.disabled = isB3;
+  if (kaderInput) {
+    kaderInput.disabled = !isB3;
+    kaderInput.required = isB3;
+  }
+}
+
 document.getElementById("pmPicEmailAddBtn")?.addEventListener("click", window.addPMPicEmail);
 document.getElementById("pmPicEmailDraft")?.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === "," || event.key === ";") {
@@ -13625,6 +15329,7 @@ window.openModalPM = function () {
   form.reset();
   document.getElementById("inputPMId").value = "";
   window.renderPMPicEmailChips("");
+  document.getElementById("inputKaderEmailPM").value = "";
   renderPMDriverOptions("");
   document.getElementById("inputCatatanNonaktifPM").value = "";
   document.getElementById("modalPMTitle").innerText = "Tambah Penerima Manfaat";
@@ -13719,9 +15424,10 @@ function renderDriverDistributionDashboard() {
   }).join("");
 }
 
-window.openDriverDistribution = function (driverId) {
+window.openDriverDistribution = function (driverId, dateValue = getLocalDateString()) {
   const driver = getPMDriverProfiles().find((item) => String(item.id) === String(driverId));
   if (!driver) return;
+  const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(dateValue)) ? String(dateValue) : getLocalDateString();
   const pms = getPMDriverAssignments(driver);
   const total = pms.reduce((sum, pm) => sum + getPMTotal(pm) + getPorsiSampelPM(pm), 0);
   let modal = document.getElementById("driverDistributionModal");
@@ -13732,13 +15438,174 @@ window.openDriverDistribution = function (driverId) {
     modal.onclick = (event) => { if (event.target === modal) modal.remove(); };
     document.body.appendChild(modal);
   }
+  modal.dataset.driverId = String(driver.id);
+  modal.dataset.date = selectedDate;
   const rows = pms.length ? pms.map((pm) => {
     const portions = getPMTotal(pm) + getPorsiSampelPM(pm);
     const coordinates = getPMCoordinates(pm);
     const mapUrl = coordinates ? `https://www.google.com/maps?q=${coordinates.latitude},${coordinates.longitude}` : "";
-    return `<article class="rounded-xl border border-slate-200 bg-slate-50 p-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-bold text-slate-800">${escapeHtml(pm.nama || "PM tanpa nama")}</h3><p class="mt-1 text-xs text-slate-500">${escapeHtml(pm.jenis || "PM")} · ${escapeHtml(pm.lokasi || "Lokasi belum diisi")}</p></div><strong class="rounded-lg bg-sky-100 px-3 py-1.5 text-sm text-sky-800">${portions.toLocaleString("id-ID")} porsi</strong></div>${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex text-xs font-semibold text-sky-700 hover:underline"><i class="fa-solid fa-location-dot mr-1"></i>Buka lokasi</a>` : ""}</article>`;
+    const delivery = (window.appState.schoolDeliveryRecords || []).find((record) => record.date === selectedDate && String(record.pmId) === String(pm.id) && getSchoolDeliveryFileId(record));
+    const deliveryStatus = delivery
+      ? `<span class="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800"><i class="fa-solid fa-circle-check"></i>Selesai</span>`
+      : `<span class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800"><i class="fa-regular fa-clock"></i>Menunggu berita acara</span>`;
+    const deliveryFileId = delivery ? getSchoolDeliveryFileId(delivery) : "";
+    const deliveryFileName = String(delivery?.driveFileName || `Berita acara ${pm.nama || "PM"}`);
+    return `<article class="rounded-xl border border-slate-200 bg-slate-50 p-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-bold text-slate-800">${escapeHtml(pm.nama || "PM tanpa nama")}</h3><p class="mt-1 text-xs text-slate-500">${escapeHtml(pm.jenis || "PM")} · ${escapeHtml(pm.lokasi || "Lokasi belum diisi")}</p></div><div class="flex flex-col items-end gap-2"><strong class="rounded-lg bg-sky-100 px-3 py-1.5 text-sm text-sky-800">${portions.toLocaleString("id-ID")} porsi</strong>${deliveryStatus}</div></div><div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">${mapUrl ? `<a href="${mapUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex text-xs font-semibold text-sky-700 hover:underline"><i class="fa-solid fa-location-dot mr-1"></i>Buka lokasi</a>` : ""}${deliveryFileId ? `<button type="button" onclick="openSchoolDeliveryEvidence(decodeURIComponent('${encodeURIComponent(deliveryFileId)}'), decodeURIComponent('${encodeURIComponent(deliveryFileName)}'))" class="inline-flex text-xs font-semibold text-emerald-700 hover:underline"><i class="fa-regular fa-image mr-1"></i>Lihat berita acara</button><span class="text-[10px] text-slate-400">Diunggah ${escapeHtml(delivery.completedByName || "")}</span>` : ""}</div></article>`;
   }).join("") : '<p class="rounded-xl bg-slate-50 p-5 text-center text-sm text-slate-500">Driver ini belum memiliki PM tujuan aktif.</p>';
-  modal.innerHTML = `<section class="max-h-[88vh] w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="true"><header class="flex items-start justify-between gap-4 border-b border-slate-100 p-5"><div><p class="text-xs font-semibold text-sky-700">Distribusi Driver</p><h2 class="mt-1 text-lg font-bold text-slate-900">${escapeHtml(driver.name || driver.email || "Driver")}</h2><p class="mt-1 text-xs text-slate-500">${escapeHtml(driver.platNomor || "Plat belum diisi")} · ${escapeHtml(driver.phone || "Nomor telepon belum diisi")}</p></div><button type="button" onclick="document.getElementById('driverDistributionModal')?.remove()" class="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition hover:bg-slate-200" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button></header><div class="grid grid-cols-2 gap-3 border-b border-slate-100 p-5"><div class="rounded-xl bg-sky-50 p-3"><span class="text-[10px] font-bold uppercase text-sky-700">Tujuan</span><strong class="mt-1 block text-xl text-slate-900">${pms.length}</strong></div><div class="rounded-xl bg-emerald-50 p-3"><span class="text-[10px] font-bold uppercase text-emerald-700">Total porsi termasuk sampel</span><strong class="mt-1 block text-xl text-slate-900">${total.toLocaleString("id-ID")}</strong></div></div><div class="max-h-[55vh] space-y-3 overflow-y-auto p-5">${rows}</div></section>`;
+  const completedCount = pms.filter((pm) => (window.appState.schoolDeliveryRecords || []).some((record) => record.date === selectedDate && String(record.pmId) === String(pm.id) && getSchoolDeliveryFileId(record))).length;
+  const dateStatus = window.appState.schoolDeliveryRecordsError
+    ? `<p class="mt-2 text-[11px] text-rose-700">${escapeHtml(window.appState.schoolDeliveryRecordsError)}</p>`
+    : `<p class="mt-2 text-[11px] text-slate-500">${completedCount} dari ${pms.length} tujuan selesai · unggah berita acara menandai tujuan selesai untuk tanggal ini.</p>`;
+  modal.innerHTML = `<section class="max-h-[88vh] w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="true"><header class="flex items-start justify-between gap-4 border-b border-slate-100 p-5"><div><p class="text-xs font-semibold text-sky-700">Distribusi Driver</p><h2 class="mt-1 text-lg font-bold text-slate-900">${escapeHtml(driver.name || driver.email || "Driver")}</h2><p class="mt-1 text-xs text-slate-500">${escapeHtml(driver.platNomor || "Plat belum diisi")} · ${escapeHtml(driver.phone || "Nomor telepon belum diisi")}</p></div><button type="button" onclick="document.getElementById('driverDistributionModal')?.remove()" class="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition hover:bg-slate-200" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button></header><div class="grid grid-cols-2 gap-3 border-b border-slate-100 p-5"><div class="rounded-xl bg-sky-50 p-3"><span class="text-[10px] font-bold uppercase text-sky-700">Tujuan</span><strong class="mt-1 block text-xl text-slate-900">${pms.length}</strong></div><div class="rounded-xl bg-emerald-50 p-3"><span class="text-[10px] font-bold uppercase text-emerald-700">Total porsi termasuk sampel</span><strong class="mt-1 block text-xl text-slate-900">${total.toLocaleString("id-ID")}</strong></div></div><div class="border-b border-slate-100 bg-white px-5 py-3"><label class="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700"><span>Status berita acara per tanggal</span><input aria-label="Tanggal status berita acara" type="date" value="${selectedDate}" onchange="openDriverDistribution(decodeURIComponent('${encodeURIComponent(String(driver.id))}'), this.value)" class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs" /></label>${dateStatus}</div><div class="max-h-[48vh] space-y-3 overflow-y-auto p-5">${rows}</div></section>`;
+};
+
+window.renderSchoolDeliveryHistory = function (resetPage = false) {
+  const panel = document.getElementById("distributionHistoryPanel");
+  const list = document.getElementById("distributionHistoryList");
+  if (!panel || !list) return;
+  if (resetPage) window.appState.schoolDeliveryHistoryPage = 1;
+  const query = String(document.getElementById("distributionHistorySearch")?.value || "").trim().toLocaleLowerCase("id-ID");
+  const dateInput = document.getElementById("distributionHistoryDate");
+  if (dateInput && dateInput.dataset.initialized !== "true") {
+    if (!dateInput.value) dateInput.value = getLocalDateString();
+    dateInput.dataset.initialized = "true";
+  }
+  const date = String(dateInput?.value || "");
+  const status = String(document.getElementById("distributionHistoryStatus")?.value || "all");
+  if (!window.appState.schoolDeliveryRecordsLoaded || !window.appState.pmDailyHistoryLoaded) {
+    ["distributionHistoryTotalCount", "distributionHistoryCompleteCount", "distributionHistoryPendingCount"].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) node.textContent = "…";
+    });
+    list.innerHTML = '<div class="flex min-h-40 flex-col items-center justify-center gap-3 p-6 text-center" role="status" aria-live="polite"><span class="h-9 w-9 animate-spin rounded-full border-[3px] border-sky-100 border-t-sky-600"></span><span class="text-xs font-semibold text-slate-500">Memuat riwayat distribusi...</span></div>';
+    document.getElementById("distributionHistoryPagination")?.classList.add("hidden");
+    return;
+  }
+  if (window.appState.schoolDeliveryRecordsError || window.appState.pmDailyHistoryError) {
+    const message = window.appState.schoolDeliveryRecordsError || window.appState.pmDailyHistoryError;
+    list.innerHTML = `<div class="m-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">${escapeHtml(message)} Status berita acara belum dapat dipastikan.</div>`;
+    document.getElementById("distributionHistoryPagination")?.classList.add("hidden");
+    return;
+  }
+  const storedRecords = [...(window.appState.schoolDeliveryRecords || [])];
+  const recordsForDate = date && window.appState.pmDailyHistoryLoaded
+    ? (() => {
+      const recapItems = getAdminBeritaAcaraSnapshotItems(date);
+      if (!recapItems.length) return storedRecords.filter((record) => record.date === date);
+      const uploadedByPm = new Map(storedRecords
+        .filter((record) => record.date === date && getSchoolDeliveryFileId(record))
+        .map((record) => [String(record.pmId), record]));
+      return recapItems.map((item) => ({
+        ...(uploadedByPm.get(String(item.pmId)) || {}),
+        date,
+        pmId: item.pmId,
+        pmName: item.nama || "PM tanpa nama",
+        jenis: item.jenis || "PM",
+        totalPenerima: Number(item.totalPenerima || 0),
+        jumlahSampel: Number(item.jumlahSampel || 0),
+        _fromDailyRecap: true,
+      }));
+    })()
+    : storedRecords;
+  const all = recordsForDate
+    .filter((record) => !date || record.date === date)
+    .filter((record) => status === "all" || (status === "completed" ? Boolean(getSchoolDeliveryFileId(record)) : !getSchoolDeliveryFileId(record)))
+    .filter((record) => !query || [record.pmName, record.jenis, record.driverName, record.completedByName, record.completedByEmail, record.driveFileName].some((value) => String(value || "").toLocaleLowerCase("id-ID").includes(query)))
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.completedAt || "").localeCompare(String(a.completedAt || "")));
+  const completeCount = all.filter((record) => Boolean(getSchoolDeliveryFileId(record))).length;
+  const pendingCount = all.length - completeCount;
+  const completeLabel = document.getElementById("distributionHistoryCompleteCount");
+  const totalLabel = document.getElementById("distributionHistoryTotalCount");
+  const pendingLabel = document.getElementById("distributionHistoryPendingCount");
+  if (completeLabel) completeLabel.textContent = completeCount.toLocaleString("id-ID");
+  if (totalLabel) totalLabel.textContent = all.length.toLocaleString("id-ID");
+  if (pendingLabel) pendingLabel.textContent = pendingCount.toLocaleString("id-ID");
+  if (!all.length) {
+    list.innerHTML = `<div class="p-10 text-center"><span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><i class="fa-solid fa-box-open"></i></span><p class="mt-3 text-sm font-bold text-slate-700">Belum ada distribusi untuk ditampilkan</p><p class="mt-1 text-xs text-slate-500">${query || date || status !== "all" ? "Tidak ada tujuan yang cocok dengan pencarian dan filter ini." : "Riwayat distribusi akan tampil setelah rekap PM atau foto berita acara tersimpan."}</p></div>`;
+    document.getElementById("distributionHistoryPagination")?.classList.add("hidden");
+    return;
+  }
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(all.length / pageSize));
+  window.appState.schoolDeliveryHistoryPage = Math.min(Math.max(1, Number(window.appState.schoolDeliveryHistoryPage) || 1), pageCount);
+  const start = (window.appState.schoolDeliveryHistoryPage - 1) * pageSize;
+  const visible = all.slice(start, start + pageSize);
+  list.innerHTML = visible.map((record) => {
+    const completedAt = record.completedAt ? new Date(record.completedAt) : null;
+    const completedTime = completedAt && !Number.isNaN(completedAt.getTime())
+      ? completedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const fileId = getSchoolDeliveryFileId(record);
+    const fileUrl = fileId ? String(record.driveFileUrl || `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`) : "";
+    const photoAction = fileId
+      ? `<button type="button" onclick="openSchoolDeliveryEvidence(decodeURIComponent('${encodeURIComponent(fileId)}'), decodeURIComponent('${encodeURIComponent(String(record.driveFileName || "Foto berita acara"))}'))" class="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-sky-800"><i class="fa-regular fa-image"></i>Lihat foto bukti</button><a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"><i class="fa-brands fa-google-drive"></i>Drive</a>`
+      : '<span class="text-xs text-amber-700">Foto bukti belum tersedia</span>';
+    const portionCount = Number(record.totalPenerima || 0) + Number(record.jumlahSampel || 0);
+    return `<article class="grid gap-4 rounded-2xl border ${fileId ? "border-emerald-100" : "border-amber-200"} bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div class="flex min-w-0 items-start gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${fileId ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}"><i class="fa-solid ${fileId ? "fa-circle-check" : "fa-clock"}"></i></span><div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><h3 class="truncate text-sm font-bold text-slate-900">${escapeHtml(record.pmName || "PM tanpa nama")}</h3><span class="rounded-full ${fileId ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"} px-2 py-1 text-[10px] font-bold">${fileId ? "Sudah ada bukti" : "Belum ada bukti"}</span><span class="text-[9px] font-semibold uppercase tracking-wide text-slate-400">${escapeHtml(record.jenis || "PM")}</span></div><p class="mt-1 text-xs text-slate-500">${escapeHtml(formatDateID(record.date || ""))}${completedTime ? ` · ${completedTime}` : ""}${record.driverName ? ` · Driver ${escapeHtml(record.driverName)}` : ""}</p>${portionCount ? `<p class="mt-1 text-[11px] text-slate-500">${Number(record.totalPenerima || 0).toLocaleString("id-ID")} penerima · ${Number(record.jumlahSampel || 0).toLocaleString("id-ID")} sampel · ${portionCount.toLocaleString("id-ID")} porsi</p>` : ""}${fileId ? `<p class="mt-1 text-[11px] text-slate-500">Diunggah oleh ${escapeHtml(record.completedByName || record.completedByEmail || "Pengguna")}</p><p class="mt-1 truncate text-[10px] text-slate-400">${escapeHtml(record.driveFileName || "")}</p>` : "<p class=\"mt-1 text-[11px] text-amber-700\">Foto berita acara belum diunggah untuk tanggal ini.</p>"}</div></div><div class="flex flex-wrap items-center gap-2 sm:justify-end">${photoAction}</div></article>`;
+  }).join("");
+  const pagination = document.getElementById("distributionHistoryPagination");
+  if (pagination) {
+    pagination.classList.toggle("hidden", all.length <= pageSize);
+    pagination.classList.toggle("flex", all.length > pageSize);
+    pagination.innerHTML = `<span class="text-[11px] text-slate-500">Menampilkan ${start + 1}–${Math.min(start + pageSize, all.length)} dari ${all.length.toLocaleString("id-ID")}</span><div class="flex items-center gap-2"><button type="button" onclick="changeSchoolDeliveryHistoryPage(-1)" ${window.appState.schoolDeliveryHistoryPage <= 1 ? "disabled" : ""} class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 disabled:opacity-40"><i class="fa-solid fa-chevron-left"></i></button><span class="min-w-14 text-center text-xs font-bold text-slate-700">${window.appState.schoolDeliveryHistoryPage} / ${pageCount}</span><button type="button" onclick="changeSchoolDeliveryHistoryPage(1)" ${window.appState.schoolDeliveryHistoryPage >= pageCount ? "disabled" : ""} class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 disabled:opacity-40"><i class="fa-solid fa-chevron-right"></i></button></div>`;
+  }
+};
+
+window.changeSchoolDeliveryHistoryPage = function (delta) {
+  window.appState.schoolDeliveryHistoryPage = Math.max(1, (Number(window.appState.schoolDeliveryHistoryPage) || 1) + Number(delta || 0));
+  window.renderSchoolDeliveryHistory();
+};
+
+window.openSchoolDeliveryEvidence = async function (fileId, fileName = "Foto berita acara") {
+  let modal = document.getElementById("schoolDeliveryEvidenceModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "schoolDeliveryEvidenceModal";
+    modal.className = "fixed inset-0 z-[120] hidden items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm";
+    modal.setAttribute("onclick", "if(event.target===this)closeSchoolDeliveryEvidence()");
+    modal.innerHTML = `<section class="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-3xl border border-white/60 bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="schoolDeliveryEvidenceTitle"><header class="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5"><div class="min-w-0"><p class="text-[10px] font-bold uppercase tracking-wider text-sky-700">Foto bukti distribusi</p><h2 id="schoolDeliveryEvidenceTitle" class="mt-1 truncate text-sm font-bold text-slate-900">Berita acara</h2></div><button type="button" onclick="closeSchoolDeliveryEvidence()" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200" aria-label="Tutup foto"><i class="fa-solid fa-xmark"></i></button></header><div class="max-h-[calc(90vh-120px)] overflow-y-auto bg-slate-50 p-3 sm:p-5"><p id="schoolDeliveryEvidenceStatus" class="rounded-xl border border-sky-100 bg-sky-50 p-4 text-center text-xs text-sky-800">Menyiapkan foto...</p><img id="schoolDeliveryEvidenceImage" alt="Foto bukti berita acara" class="mx-auto hidden max-h-[68vh] w-full rounded-xl bg-white object-contain shadow-sm" /><div class="mt-3 flex justify-end"><a id="schoolDeliveryEvidenceDriveLink" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100"><i class="fa-brands fa-google-drive text-sky-700"></i>Buka di Google Drive</a></div></div></section>`;
+    document.body.appendChild(modal);
+  }
+  const image = document.getElementById("schoolDeliveryEvidenceImage");
+  const status = document.getElementById("schoolDeliveryEvidenceStatus");
+  const openLink = document.getElementById("schoolDeliveryEvidenceDriveLink");
+  if (!modal || !image || !fileId) return;
+  if (window.appState.schoolDeliveryPreviewUrl) URL.revokeObjectURL(window.appState.schoolDeliveryPreviewUrl);
+  window.appState.schoolDeliveryPreviewUrl = null;
+  image.removeAttribute("src");
+  document.getElementById("schoolDeliveryEvidenceTitle").textContent = fileName;
+  openLink.href = `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`;
+  status.innerHTML = '<span class="mx-auto flex w-fit items-center gap-3"><span class="h-5 w-5 animate-spin rounded-full border-2 border-sky-200 border-t-sky-700"></span><span>Menghubungkan ke Google Drive dan memuat foto...</span></span>';
+  status.classList.remove("hidden");
+  image.classList.add("hidden");
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  try {
+    const accessToken = window.appState.driveAccessToken || await authorizeGoogleDrive();
+    const response = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!response.ok) {
+      if (response.status === 401) clearDriveToken();
+      throw new Error("Foto bukti tidak dapat dibuka. Periksa akses folder Google Drive.");
+    }
+    const previewUrl = URL.createObjectURL(await response.blob());
+    window.appState.schoolDeliveryPreviewUrl = previewUrl;
+    image.src = previewUrl;
+    image.classList.remove("hidden");
+    status.classList.add("hidden");
+  } catch (error) {
+    status.textContent = error.message || "Foto bukti gagal dimuat.";
+    showDriveApiError(error);
+  }
+};
+
+window.closeSchoolDeliveryEvidence = function () {
+  const modal = document.getElementById("schoolDeliveryEvidenceModal");
+  const image = document.getElementById("schoolDeliveryEvidenceImage");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
+  image?.removeAttribute("src");
+  if (window.appState.schoolDeliveryPreviewUrl) URL.revokeObjectURL(window.appState.schoolDeliveryPreviewUrl);
+  window.appState.schoolDeliveryPreviewUrl = null;
 };
 
 window.editPM = function (id) {
@@ -13756,7 +15623,11 @@ window.editPM = function (id) {
   updatePMDeactivationNoteVisibility();
   document.getElementById("inputNamaPM").value = pm.nama || "";
   document.getElementById("inputLokasiPM").value = pm.lokasi || "";
-  window.renderPMPicEmailChips(pm.picEmails?.length ? pm.picEmails : pm.picEmail);
+  const picEmailInput = document.getElementById("inputPicEmailPM");
+  const savedPicEmails = pm.jenis === "B3" ? [] : (pm.picEmails?.length ? pm.picEmails : pm.picEmail);
+  if (picEmailInput?.type === "email") picEmailInput.value = normalizeAccountEmailList(savedPicEmails).join(", ");
+  else window.renderPMPicEmailChips(savedPicEmails);
+  document.getElementById("inputKaderEmailPM").value = pm.jenis === "B3" ? (pm.emailKader || pm.kaderEmail || pm.picEmail || "") : "";
   const savedDriver = getPMDriverProfiles().find((driver) =>
     String(driver.id) === String(pm.driverId || pm.driverEmail || "") ||
     (pm.platNomor && String(driver.platNomor || "").toUpperCase() === String(pm.platNomor).toUpperCase()) ||
@@ -13795,6 +15666,7 @@ window.renderPMTargetFields = function () {
   const typeInput = document.getElementById("inputJenisPM");
   const container = document.getElementById("pmTargetFields");
   if (!typeInput || !container) return;
+  updatePMEmailFieldVisibility();
 
   const fields =
     typeInput.value === "SD"
@@ -13903,6 +15775,24 @@ window.savePM = async function (event) {
   const pmStatus = document.getElementById("inputStatusPM").value;
   const deactivationNote =
     document.getElementById("inputCatatanNonaktifPM")?.value.trim() || "";
+  const latitudeInput = document.getElementById("inputLatitudePM").value.trim();
+  const longitudeInput = document.getElementById("inputLongitudePM").value.trim();
+  if (Object.values(breakdown).some((value) => !Number.isFinite(value) || value < 0)) {
+    showToast("Jumlah penerima harus berupa angka nol atau lebih.", "error");
+    return;
+  }
+  if (Boolean(latitudeInput) !== Boolean(longitudeInput)) {
+    showToast("Isi latitude dan longitude bersama-sama, atau kosongkan keduanya.", "error");
+    return;
+  }
+  if (latitudeInput && (!Number.isFinite(Number(latitudeInput)) || Number(latitudeInput) < -90 || Number(latitudeInput) > 90)) {
+    showToast("Latitude harus berupa angka antara -90 dan 90.", "error");
+    return;
+  }
+  if (longitudeInput && (!Number.isFinite(Number(longitudeInput)) || Number(longitudeInput) < -180 || Number(longitudeInput) > 180)) {
+    showToast("Longitude harus berupa angka antara -180 dan 180.", "error");
+    return;
+  }
   if (pmStatus === "Nonaktif" && !deactivationNote) {
     showToast("Isi catatan alasan penonaktifan PM", "error");
     return;
@@ -13915,6 +15805,31 @@ window.savePM = async function (event) {
     if (!confirmed) return;
   }
   const selectedDriver = getPMDriverProfiles().find((driver) => String(driver.id) === document.getElementById("inputDriverPM")?.value) || null;
+  const rawPicValue = document.getElementById("inputPicEmailPM")?.value || "";
+  const rawKaderEmail = normalizeAccountEmail(document.getElementById("inputKaderEmailPM")?.value || "");
+  const rawPicEmails = jenis === "B3"
+    ? []
+    : String(rawPicValue).split(/[;,\n\r]+/).map(normalizeAccountEmail).filter(Boolean);
+  const invalidPicEmails = rawPicEmails.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  if (invalidPicEmails.length) {
+    showToast(`Format email PIC tidak valid: ${invalidPicEmails.join(", ")}`, "error");
+    return;
+  }
+  if (jenis === "B3" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawKaderEmail)) {
+    showToast("Masukkan email kader B3 dengan format yang benar.", "error");
+    return;
+  }
+  if (new Set(rawPicEmails).size !== rawPicEmails.length) {
+    showToast("Ada email PIC yang ditulis lebih dari sekali.", "error");
+    return;
+  }
+  const picAssignedToOtherSchool = rawPicEmails.filter((email) => window.appState.pms.some((pm) =>
+    String(pm.id) !== String(id) && pm.jenis !== "B3" && normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail).includes(email)
+  ));
+  if (picAssignedToOtherSchool.length) {
+    showToast(`Email berikut sudah ditautkan ke sekolah lain: ${picAssignedToOtherSchool.join(", ")}`, "error");
+    return;
+  }
   const data = {
     id,
     jenis,
@@ -13931,15 +15846,17 @@ window.savePM = async function (event) {
       0,
     ),
     lokasi: document.getElementById("inputLokasiPM").value.trim(),
-    picEmails: normalizeAccountEmailList(document.getElementById("inputPicEmailPM")?.value || ""),
-    picEmail: normalizeAccountEmailList(document.getElementById("inputPicEmailPM")?.value || "")[0] || "",
+    picEmails: rawPicEmails,
+    picEmail: rawPicEmails[0] || "",
+    emailKader: jenis === "B3" ? rawKaderEmail : "",
+    kaderEmail: jenis === "B3" ? rawKaderEmail : "",
     driverId: document.getElementById("inputDriverPM")?.value || "",
     driverEmail: selectedDriver?.email || "",
     driver: selectedDriver?.name || "",
     driverPhone: selectedDriver?.phone || "",
     platNomor: selectedDriver?.platNomor || "",
-    latitude: Number(document.getElementById("inputLatitudePM").value),
-    longitude: Number(document.getElementById("inputLongitudePM").value),
+    latitude: latitudeInput ? Number(latitudeInput) : "",
+    longitude: longitudeInput ? Number(longitudeInput) : "",
     status: pmStatus,
     catatanNonaktif: pmStatus === "Nonaktif" ? deactivationNote : "",
     dinonaktifkanPada:
@@ -13948,24 +15865,6 @@ window.savePM = async function (event) {
         : "",
   };
 
-  const rawPicValue = document.getElementById("inputPicEmailPM")?.value || "";
-  const rawPicEmails = String(rawPicValue).split(/[;,\n\r]+/).map(normalizeAccountEmail).filter(Boolean);
-  const invalidPicEmails = rawPicEmails.filter((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
-  if (invalidPicEmails.length) {
-    showToast(`Format email PIC tidak valid: ${invalidPicEmails.join(", ")}`, "error");
-    return;
-  }
-  if (new Set(rawPicEmails).size !== rawPicEmails.length) {
-    showToast("Ada email PIC yang ditulis lebih dari sekali.", "error");
-    return;
-  }
-  const picAssignedToOtherSchool = rawPicEmails.filter((email) => window.appState.pms.some((pm) =>
-    String(pm.id) !== String(id) && normalizeAccountEmailList(pm.picEmails?.length ? pm.picEmails : pm.picEmail).includes(email)
-  ));
-  if (picAssignedToOtherSchool.length) {
-    showToast(`Email berikut sudah ditautkan ke sekolah lain: ${picAssignedToOtherSchool.join(", ")}`, "error");
-    return;
-  }
   const submitButton = event.submitter;
   setButtonLoading(submitButton, true, "Menyimpan...");
   try {
@@ -14242,9 +16141,9 @@ function renderMasterBarangTable() {
       const updatedAt = item.updatedAt
         ? new Date(item.updatedAt).toLocaleDateString("id-ID")
         : "-";
-      const actions = canManage ? `<button type="button" onclick="editMasterBarang(decodeURIComponent('${id}'))" class="rounded-lg p-2 text-sky-700 hover:bg-sky-50" title="Edit master"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" onclick="deleteMasterBarang(decodeURIComponent('${id}'))" class="rounded-lg p-2 text-rose-600 hover:bg-rose-50" title="Hapus master"><i class="fa-solid fa-trash-can"></i></button>` : "";
+      const actions = canManage ? `<details class="master-barang-actions relative inline-block" onclick="event.stopPropagation()" onkeydown="event.stopPropagation()"><summary class="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100" aria-label="Aksi ${escapeHtml(item.nama || "barang")}" title="Aksi"><i class="fa-solid fa-ellipsis-vertical"></i></summary><div class="absolute right-0 top-11 z-50 min-w-40 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 text-left shadow-xl"><button type="button" onclick="event.stopPropagation();this.closest('details').open=false;editMasterBarang(decodeURIComponent('${id}'))" class="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-700"><i class="fa-solid fa-pen-to-square w-4"></i>Edit</button><button type="button" onclick="event.stopPropagation();this.closest('details').open=false;deleteMasterBarang(decodeURIComponent('${id}'))" class="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can w-4"></i>Hapus</button></div></details>` : "";
       const brand = item.merek || item.merk || item.brand || "-";
-      return `<tr class="hover:bg-slate-50"><td class="px-5 py-4 font-bold text-slate-800">${escapeHtml(item.nama || "-")}</td><td class="px-5 py-4"><span class="rounded-full ${item.kategori === "operasional" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"} px-2.5 py-1 text-[10px] font-bold">${categoryLabel}</span></td><td class="px-5 py-4">${escapeHtml(brand)}</td><td class="px-5 py-4">${escapeHtml(item.satuan || "-")}</td><td class="px-5 py-4 font-semibold">${item.harga === null || item.harga === undefined || item.harga === "" ? "-" : formatRupiah(item.harga)}</td><td class="px-5 py-4">${escapeHtml(supplierNameFor(item) || "-")}</td><td class="px-5 py-4">${escapeHtml(updatedAt)}</td><td class="px-5 py-4 text-right">${actions}</td></tr>`;
+      return `<tr class="master-barang-row cursor-pointer hover:bg-slate-50" role="button" tabindex="0" onclick="openMasterBarangDetail(decodeURIComponent('${id}'))" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMasterBarangDetail(decodeURIComponent('${id}'))}"><td class="px-5 py-4 font-bold text-slate-800">${escapeHtml(item.nama || "-")}</td><td class="px-5 py-4"><span class="rounded-full ${item.kategori === "operasional" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"} px-2.5 py-1 text-[10px] font-bold">${categoryLabel}</span></td><td class="px-5 py-4">${escapeHtml(brand)}</td><td class="px-5 py-4">${escapeHtml(item.satuan || "-")}</td><td class="px-5 py-4 font-semibold">${item.harga === null || item.harga === undefined || item.harga === "" ? "-" : formatRupiah(item.harga)}</td><td class="px-5 py-4">${escapeHtml(supplierNameFor(item) || "-")}</td><td class="px-5 py-4">${escapeHtml(updatedAt)}</td><td class="px-5 py-4 text-right">${actions}</td></tr>`;
     })
     .join("");
   if (pagination) {
@@ -14344,6 +16243,37 @@ window.openMasterBarangModal = function (id = "") {
     : "Tambah Master Barang";
   document.getElementById("masterBarangModal").classList.remove("hidden");
   document.getElementById("masterBarangModal").classList.add("flex");
+};
+
+window.openMasterBarangDetail = function (id) {
+  const item = (window.appState.masterBarang || []).find((entry) => String(entry.id) === String(id));
+  const modal = document.getElementById("masterBarangDetailModal");
+  const fields = document.getElementById("masterBarangDetailFields");
+  if (!item || !modal || !fields) return;
+  const supplier = (window.appState.suppliers || []).find((entry) => String(entry.id) === String(item.supplierId || ""))?.nama || item.supplierName || "Belum dipilih";
+  const category = item.kategori === "operasional" ? "Operasional" : "Bahan Baku";
+  const price = item.harga === null || item.harga === undefined || item.harga === "" ? "Belum diatur" : formatRupiah(item.harga);
+  const updatedAt = item.updatedAt ? new Date(item.updatedAt).toLocaleDateString("id-ID") : "Belum tersedia";
+  document.getElementById("masterBarangDetailTitle").textContent = item.nama || "Detail barang";
+  fields.innerHTML = [
+    ["Kategori", category],
+    ["Merek", item.merek || item.merk || item.brand || "Tidak ada"],
+    ["Satuan", item.satuan || "Belum diatur"],
+    ["Harga satuan", price],
+    ["Supplier default", supplier],
+    ["Diperbarui", updatedAt],
+  ].map(([label, value]) => `<div class="rounded-xl bg-slate-50 px-3 py-3"><p class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">${escapeHtml(label)}</p><p class="mt-1 break-words text-sm font-semibold text-slate-800">${escapeHtml(value)}</p></div>`).join("");
+  const editButton = document.getElementById("masterBarangDetailEditButton");
+  editButton?.classList.toggle("hidden", !canEditOperationalData());
+  if (editButton) editButton.onclick = () => { window.closeMasterBarangDetail(); window.openMasterBarangModal(String(item.id)); };
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+};
+
+window.closeMasterBarangDetail = function () {
+  const modal = document.getElementById("masterBarangDetailModal");
+  modal?.classList.add("hidden");
+  modal?.classList.remove("flex");
 };
 
 window.editMasterBarang = function (id) {
@@ -14756,6 +16686,77 @@ window.approveBarang = async function (id, statusField) {
   if (!item) return;
 
   const updatedItem = { ...item, [statusField]: "ACC" };
+  const isAccountantApproval =
+    window.appState.access?.role === USER_ROLES.ACCOUNTANT &&
+    statusField === "statusSuperAdmin";
+  if (
+    isAccountantApproval &&
+    window.appState.kitchenSettings?.approvedItemStockMode === "automatic"
+  ) {
+    try {
+      const itemRef = doc(db, getCurrentBarangCollection(), String(id));
+      const inventoryId = getInventoryDocumentId(item.nama || item.name || "Barang", item.satuan || "unit");
+      const inventoryRef = doc(db, "inventory_items", inventoryId);
+      const result = await runTransaction(db, async (transaction) => {
+        const freshItemSnapshot = await transaction.get(itemRef);
+        if (!freshItemSnapshot.exists()) throw new Error("Barang tidak ditemukan lagi. Muat ulang data lalu coba lagi.");
+        const freshItem = { id: freshItemSnapshot.id, ...freshItemSnapshot.data() };
+        if (freshItem[statusField] === "ACC") throw new Error("Barang ini sudah disetujui akuntan.");
+        const inventorySnapshot = await transaction.get(inventoryRef);
+        const inventory = inventorySnapshot.exists() ? inventorySnapshot.data() : {};
+        const sourceField = isOperationalPage() ? "sourceOperationalItemIds" : "sourcePlanningItemIds";
+        const sourceIds = Array.isArray(inventory[sourceField]) ? inventory[sourceField].map(String) : [];
+        const alreadyAdded = sourceIds.includes(String(id));
+        const receivedQuantity = getItemReceivedQuantity(freshItem);
+        const quantity = receivedQuantity > 0 ? receivedQuantity : Number(freshItem.kebutuhan || 0);
+        if (!alreadyAdded && (!Number.isFinite(quantity) || quantity <= 0)) {
+          throw new Error("Jumlah barang kosong. Isi kebutuhan atau catat penerimaan sebelum ACC otomatis.");
+        }
+        const stockBefore = Number(inventory.datang || 0);
+        const stockAfter = alreadyAdded ? stockBefore : stockBefore + quantity;
+        const now = new Date().toISOString();
+        const nextItem = { ...freshItem, [statusField]: "ACC" };
+        transaction.set(itemRef, { [statusField]: "ACC" }, { merge: true });
+        if (!alreadyAdded) {
+          transaction.set(inventoryRef, {
+            nama: inventory.nama || freshItem.nama || freshItem.name || "Barang",
+            tipe: inventory.tipe || freshItem.tipe || "Umum",
+            satuan: inventory.satuan || freshItem.satuan || "unit",
+            datang: stockAfter,
+            [sourceField]: [...new Set([...sourceIds, String(id)])],
+            stockHistory: [
+              ...(Array.isArray(inventory.stockHistory) ? inventory.stockHistory : []),
+              {
+                type: "masuk",
+                quantity,
+                date: getLocalDateString(),
+                note: "Stok masuk otomatis setelah ACC akuntan",
+                stockBefore,
+                stockAfter,
+                sourceItemId: String(id),
+                sourceCollection: getCurrentBarangCollection(),
+                createdAt: now,
+                createdBy: normalizeAccountEmail(window.appState.user?.email),
+              },
+            ],
+          }, { merge: true });
+        }
+        return { item: nextItem, quantity: alreadyAdded ? 0 : quantity };
+      });
+      const index = currentItems.findIndex((barang) => String(barang.id) === String(id));
+      if (index >= 0) currentItems[index] = result.item;
+      renderBarangTable();
+      updateDashboardMetrics();
+      openDetailBarang(id);
+      showToast(result.quantity
+        ? `Barang di-ACC dan ${result.quantity} ${item.satuan || "unit"} ditambahkan ke stok`
+        : "Barang di-ACC; stok sumber ini sudah pernah dicatat", "success");
+      return;
+    } catch (error) {
+      showToast(error.message || "ACC dan pembaruan stok gagal disimpan", "error");
+      return;
+    }
+  }
   try {
   if (statusField === "statusSuperAdmin" && !canEditOperationalData()) {
       const itemRef = doc(db, getCurrentBarangCollection(), String(id));
@@ -15046,6 +17047,8 @@ window.executeMasterBarangDelete = async function () {
 };
 
 window.addEventListener("load", () => {
+  setupGlobalSearch();
+  setupDashboardSyncStatus();
   const adminPwaMode = new URLSearchParams(window.location.search).get("mode") === "admin";
   if (adminPwaMode && (document.getElementById("limbahTableBody") || document.getElementById("masterBarangTableBody"))) {
     document.body.classList.add("admin-pwa-shell", "admin-pwa-mini-page");
@@ -15213,7 +17216,7 @@ window.addEventListener("load", () => {
   renderDriveQuota();
   window.showAdminPwaTab?.("dashboard");
   const requestedAdminTab = new URLSearchParams(window.location.search).get("tab");
-  if (["dashboard", "arrival", "stock", "poster", "profile"].includes(requestedAdminTab)) {
+  if (["dashboard", "arrival", "stock", "poster", "profile", "waste", "master", "berita-acara"].includes(requestedAdminTab)) {
     window.showAdminPwaTab?.(requestedAdminTab);
   }
   if (

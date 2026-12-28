@@ -418,6 +418,29 @@
                 class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
               />
             </div>
+            <div class="sm:col-span-2 border-t border-slate-100 pt-4">
+              <h4 class="text-sm font-bold text-slate-800">Gaji harian tim operasional</h4>
+              <p class="mt-1 text-[11px] text-slate-500">Atur jumlah orang dan upah per orang. Estimasi masuk ke pembelian operasional berdasarkan hari distribusi yang tercatat.</p>
+            </div>
+            <div class="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label class="mb-2 block text-xs font-semibold text-slate-700">Satpam</label>
+                <div class="grid grid-cols-2 gap-2"><label class="text-[10px] text-slate-500">Jumlah orang<input id="dailySecurityCount" type="number" min="0" max="100" step="1" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label><label class="text-[10px] text-slate-500">Upah / orang / hari<input id="dailySecurityRate" type="number" min="0" step="1000" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label></div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label class="mb-2 block text-xs font-semibold text-slate-700">Aslap</label>
+                <div class="grid grid-cols-2 gap-2"><label class="text-[10px] text-slate-500">Jumlah orang<input id="dailyAslapCount" type="number" min="0" max="100" step="1" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label><label class="text-[10px] text-slate-500">Upah / orang / hari<input id="dailyAslapRate" type="number" min="0" step="1000" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label></div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label class="mb-2 block text-xs font-semibold text-slate-700">Chef</label>
+                <div class="grid grid-cols-2 gap-2"><label class="text-[10px] text-slate-500">Jumlah orang<input id="dailyChefCount" type="number" min="0" max="100" step="1" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label><label class="text-[10px] text-slate-500">Upah / orang / hari<input id="dailyChefRate" type="number" min="0" step="1000" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label></div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <label class="mb-2 block text-xs font-semibold text-slate-700">Relawan</label>
+                <div class="grid grid-cols-2 gap-2"><label class="text-[10px] text-slate-500">Jumlah orang<input id="dailyVolunteerCount" type="number" min="0" max="500" step="1" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label><label class="text-[10px] text-slate-500">Upah / orang / hari<input id="dailyVolunteerRate" type="number" min="0" step="1000" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></label></div>
+              </div>
+            </div>
+            <div class="sm:col-span-2 rounded-xl border border-sky-100 bg-sky-50 px-4 py-3"><p class="text-[10px] font-bold uppercase tracking-wide text-sky-700">Estimasi total gaji per hari</p><p id="dailyWageTotalPreview" class="mt-1 text-lg font-extrabold text-sky-900">Rp 3.300.000</p></div>
           </div>
           <div
             class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"
@@ -539,9 +562,9 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js?v=221"></script>
+    <script type="module" src="./app.js?v=273"></script>
     <script>
-      const kitchenSettingsKey = "mbgKitchenSettings";
+      let kitchenSettingsKey = window.getKitchenSettingsStorageKey?.() || "mbgKitchenSettings";
       const kitchenFields = [
         "kitchenName",
         "kitchenAddress",
@@ -552,7 +575,18 @@
         "sppPicName",
         "sppAccountantName",
         "sppHeadName",
+        "dailySecurityCount", "dailySecurityRate",
+        "dailyAslapCount", "dailyAslapRate",
+        "dailyChefCount", "dailyChefRate",
+        "dailyVolunteerCount", "dailyVolunteerRate",
       ];
+      const dailyWageDefaults = { dailySecurityCount: 2, dailySecurityRate: 150000, dailyAslapCount: 1, dailyAslapRate: 200000, dailyChefCount: 1, dailyChefRate: 200000, dailyVolunteerCount: 24, dailyVolunteerRate: 100000 };
+      function refreshDailyWageTotal() {
+        const total = ["Security", "Aslap", "Chef", "Volunteer"].reduce((sum, role) => sum + (Number(document.getElementById(`daily${role}Count`)?.value || 0) * Number(document.getElementById(`daily${role}Rate`)?.value || 0)), 0);
+        const preview = document.getElementById("dailyWageTotalPreview");
+        if (preview) preview.textContent = `Rp ${Math.round(total).toLocaleString("id-ID")}`;
+      }
+      ["dailySecurityCount", "dailySecurityRate", "dailyAslapCount", "dailyAslapRate", "dailyChefCount", "dailyChefRate", "dailyVolunteerCount", "dailyVolunteerRate"].forEach((id) => document.getElementById(id)?.addEventListener("input", refreshDailyWageTotal));
       const kitchenMapLink = document.getElementById("kitchenMapLink");
       const kitchenSettingsMessage = document.getElementById(
         "kitchenSettingsMessage",
@@ -701,8 +735,9 @@
       function applyKitchenSettings(savedKitchenSettings = {}) {
         kitchenFields.forEach((id) => {
           const field = document.getElementById(id);
-          if (field) field.value = savedKitchenSettings[id] || "";
+          if (field) field.value = savedKitchenSettings[id] ?? dailyWageDefaults[id] ?? "";
         });
+        refreshDailyWageTotal();
         foundationLogoDataUrl =
           savedKitchenSettings.leftLogoDataUrl ||
           savedKitchenSettings.foundationLogoDataUrl ||
@@ -818,6 +853,11 @@
       window.addEventListener("mbg-kitchen-settings-updated", () => {
         const settings = window.appState?.kitchenSettings;
         if (settings) applyKitchenSettings(settings);
+      });
+
+      window.addEventListener("mbg-firebase-context-ready", () => {
+        kitchenSettingsKey = window.getKitchenSettingsStorageKey?.() || "mbgKitchenSettings";
+        try { applyKitchenSettings(JSON.parse(localStorage.getItem(kitchenSettingsKey) || "{}")); } catch {}
       });
 
       try {

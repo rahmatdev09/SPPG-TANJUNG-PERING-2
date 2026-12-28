@@ -60,7 +60,7 @@
       </section>
     </div>
       <script type="module">
-      import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+      import { getApps, initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
       import { getFirestore, doc, getDoc, collection, query, where, getDocs, setDoc, updateDoc, serverTimestamp, onSnapshot, limit } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
       import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 
@@ -73,7 +73,14 @@
         appId: "1:871982906822:web:0cefb8dc71c1e09d5706c7",
         measurementId: "G-9RLD44C7HZ",
       };
-      const app = initializeApp(firebaseConfig, "mbg-relawan-portal");
+      let tenantFirebaseConfig = null;
+      try {
+        const savedConfig = JSON.parse(localStorage.getItem("mbgTenantFirebaseConfig") || "null");
+        if (savedConfig?.apiKey && savedConfig?.authDomain && savedConfig?.projectId && savedConfig?.appId) tenantFirebaseConfig = savedConfig;
+      } catch {}
+      const selectedFirebaseConfig = tenantFirebaseConfig || firebaseConfig;
+      const appName = tenantFirebaseConfig ? `mbg-tenant-${tenantFirebaseConfig.projectId}` : "mbg-relawan-portal";
+      const app = getApps().find((item) => item.name === appName) || initializeApp(selectedFirebaseConfig, appName);
       const db = getFirestore(app);
       const auth = getAuth(app);
       const loadGoogleIdentity = () => new Promise((resolve, reject) => {

@@ -126,11 +126,11 @@
           <label>Measurement ID <span>(opsional)</span><input id="tenantMeasurementId" name="measurementId" type="text" placeholder="G-XXXXXXXXXX" /></label>
         </div>
         <div class="admin-config-error hidden" id="tenantConfigError" role="alert"></div>
-        <p class="admin-config-note">Saat disimpan, email ini dibuat sebagai Super Admin pada collection <code>app_users</code> di project MBG dan project website customer. Login Google harus memiliki role Super Admin aktif pada masing-masing project; rules Firebase project customer harus mengizinkan pengelolaan akun. Jangan masukkan service account key.</p>
+        <p class="admin-config-note">Saat disimpan, email Super Admin MBG disiapkan pada project MBG; email tersebut dan pemilik akun pelanggan dibuat sebagai Super Admin pada collection <code>app_users</code> project tenant. Login Google admin harus memiliki role Super Admin aktif di tenant; rules Firebase tenant harus mengizinkan pengelolaan akun. Jangan masukkan service account key.</p>
         <div class="admin-modal-actions"><button class="button button-light" id="cancelFirebaseConfig" type="button">Batal</button><button class="button button-dark" id="saveFirebaseConfig" type="submit">Simpan konfigurasi</button></div>
       </form>
     </div>
     <script type="module" src="./contact-widget.js"></script>
-    <script type="module" src="./admin.js"></script>
+    <script type="module" src="./admin.js?v=2"></script>
   </body>
 </html>

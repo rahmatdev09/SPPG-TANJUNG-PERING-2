@@ -77,15 +77,12 @@ async function addMbgSuperAdmin(email) {
   });
 }
 
-async function addCustomerProjectSuperAdmin(config) {
+async function addCustomerProjectSuperAdmin(config, customerEmail) {
   const { db: tenantDb, auth: tenantAuth, provider } = getTenantFirebaseServices(config);
-  return addSuperAdminToProject({
-    projectLabel: `project website customer ${config.projectId}`,
-    email: config.superAdminEmail,
-    projectDb: tenantDb,
-    projectAuth: tenantAuth,
-    provider,
-  });
+  const projectLabel = `project website customer ${config.projectId}`;
+  for (const email of new Set([config.superAdminEmail, customerEmail].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean))) {
+    await addSuperAdminToProject({ projectLabel, email, projectDb: tenantDb, projectAuth: tenantAuth, provider });
+  }
 }
 
 const loading = document.getElementById("adminLoading");
@@ -345,11 +342,12 @@ document.getElementById("firebaseConfigForm").addEventListener("submit", async (
   saveButton.innerHTML = '<span class="loading-indicator loading-indicator-small" aria-hidden="true"></span> Menyimpan';
   try {
     await addMbgSuperAdmin(config.superAdminEmail);
-    await addCustomerProjectSuperAdmin(config);
+    await addCustomerProjectSuperAdmin(config, firebaseConfigAccount.email || firebaseConfigAccount.id);
     await updateDoc(doc(db, accountCollection, firebaseConfigAccount.id), {
       tenantFirebaseConfig: config,
       tenantProjectId: config.projectId,
-      tenantFirebaseStatus: firebaseConfigAccount.tenantFirebaseStatus || "active",
+      tenantFirebaseAppId: config.appId,
+      tenantFirebaseStatus: "active",
       firebaseConfigUpdatedAt: new Date().toISOString(),
     });
     closeFirebaseConfigModal();
