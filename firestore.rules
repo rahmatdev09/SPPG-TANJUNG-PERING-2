@@ -53,16 +53,13 @@ service cloud.firestore {
 
     function isAccountantApprovedStockEvent(event) {
       let sourcePath = /databases/$(database)/documents/$(event.sourceCollection)/$(event.sourceItemId);
-      let sourceField = event.sourceCollection == 'operational_items'
-        ? 'sourceOperationalItemIds'
-        : 'sourcePlanningItemIds';
       return isAccountant()
         && event.type == 'masuk'
         && event.note == 'Stok masuk otomatis setelah ACC akuntan'
         && event.createdBy == request.auth.token.email
         && event.sourceItemId is string
-        && event.sourceCollection in ['mbg_items', 'operational_items']
-        && request.resource.data.get(sourceField, []).hasAny([event.sourceItemId])
+        && event.sourceCollection == 'mbg_items'
+        && request.resource.data.get('sourcePlanningItemIds', []).hasAny([event.sourceItemId])
         && getAfter(sourcePath).data.statusSuperAdmin == 'ACC';
     }
 

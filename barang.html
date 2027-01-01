@@ -80,7 +80,7 @@
           <a
             href="./barang.html"
             id="nav-barang"
-            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 bg-sky-600 text-white shadow-md shadow-sky-600/30"
+            class="nav-item flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 hover:bg-slate-800 hover:text-white"
           >
             <i class="fa-solid fa-boxes-stacked w-5 text-center"></i>
             <span>Kelola Barang</span>
@@ -335,7 +335,27 @@
             </div>
           </div>
 
-          <section data-approved-stock-settings class="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+          <section
+            id="operationalSummary"
+            class="hidden grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+            aria-label="Ringkasan barang operasional"
+          ></section>
+
+          <aside
+            id="operationalStockNotice"
+            class="hidden rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-xs leading-5 text-sky-900 sm:px-5"
+            role="note"
+          >
+            <div class="flex items-start gap-3">
+              <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-sky-700 shadow-sm"><i class="fa-solid fa-boxes-stacked"></i></span>
+              <div>
+                <p class="font-bold">Pencatatan barang operasional</p>
+                <p class="mt-0.5 text-sky-800">Persetujuan dan bukti penerimaan dicatat di sini. Barang operasional tidak menambah atau mengubah Stok Barang.</p>
+              </div>
+            </div>
+          </aside>
+
+          <section data-approved-stock-settings class="hidden rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
             <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div class="flex items-start gap-3">
                 <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700"><i class="fa-solid fa-boxes-stacked"></i></span>
@@ -879,7 +899,7 @@
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
 
-    <script type="module" src="./app.js?v=290"></script>
+    <script type="module" src="./app.js?v=291"></script>
   </body>
 </html>
 

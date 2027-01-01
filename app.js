@@ -45,6 +45,7 @@ const MENU_PORTION_DRIVE_FOLDER_ID = "1f5-yqclNBzbzriwLiSS0zPMhVP2xjujw";
 const DOCUMENTS_DRIVE_FOLDER_ID = "1GdpX8IAHraDrh75ZFa9hNAu_nJckc0C4";
 const DOCUMENTS_DRIVE_FOLDER_URL = `https://drive.google.com/drive/folders/${DOCUMENTS_DRIVE_FOLDER_ID}`;
 const ADMIN_BERITA_ACARA_DRIVE_FOLDER_ID = "11dOs61u1hCt_0W3TxVg1SwLP3rLpfbVa";
+const ARRIVAL_PHOTOS_DRIVE_FOLDER_ID = "1mtvoC6dybMXGyFbDKrDvpi8D4JPM6qQs";
 const GOOGLE_DRIVE_OAUTH_CLIENT_ID =
   "871982906822-7r840tdtsmfbqd4k307se4psfafcv2hu.apps.googleusercontent.com";
 const primaryApp = getApps().find((candidate) => candidate.name === "[DEFAULT]")
@@ -598,8 +599,8 @@ function groupSidebarNavigation(nav) {
     const infoById = {
       "nav-dashboard": ["dashboard", "Ringkasan", 0],
       "nav-applications": ["applications", "Ringkasan", 1],
-      "nav-barang": [operational ? "operasional" : "barang", "Kelola Barang", operational ? 1 : 0],
-      "nav-operasional": ["operasional", "Kelola Barang", 1],
+      "nav-barang": ["barang", "Kelola Barang", 0],
+      "nav-operasional": ["operasional", "Operasional", 0],
       "nav-master-barang": ["master", "Kelola Barang", 2],
       "nav-supplier": ["supplier", "Kelola Barang", 3],
       "nav-menu": ["menu", "Operasional", 1],
@@ -616,7 +617,7 @@ function groupSidebarNavigation(nav) {
     if (infoById) return { key: infoById[0], section: infoById[1], order: infoById[2], link, page, target };
     const infoByPage = {
       "index.html": [target?.searchParams.get("view") === "applications" ? "applications" : "dashboard", "Ringkasan", target?.searchParams.get("view") === "applications" ? 1 : 0],
-      "barang.html": [operational ? "operasional" : "barang", "Kelola Barang", operational ? 1 : 0],
+      "barang.html": [operational ? "operasional" : "barang", operational ? "Operasional" : "Kelola Barang", 0],
       "master-barang.html": ["master", "Kelola Barang", 2],
       "supplier.html": ["supplier", "Kelola Barang", 3],
       "stok.html": ["stok", "Operasional", 0],
@@ -634,6 +635,7 @@ function groupSidebarNavigation(nav) {
     return infoByPage ? { key: infoByPage[0], section: infoByPage[1], order: infoByPage[2], link, page, target } : null;
   };
   const sectionOrder = ["Ringkasan", "Kelola Barang", "Operasional", "Program & Distribusi", "Dokumen", "Administrasi"];
+  const currentPage = location.pathname.split("/").pop() || "index.html";
   const groupedItems = new Map(sectionOrder.map((label) => [label, []]));
   entries.forEach((item) => {
     const info = itemInfo(item);
@@ -646,12 +648,15 @@ function groupSidebarNavigation(nav) {
         ? location.pathname.endsWith("index.html") && new URLSearchParams(location.search).get("view") === "applications"
         : info.key === "dashboard"
           ? (location.pathname.endsWith("index.html") || !location.pathname.split("/").pop()) && new URLSearchParams(location.search).get("view") !== "applications"
-          : info.key === "operasional" ? isOperationalPage()
+        : info.key === "barang" ? currentPage === "barang.html" && !isOperationalPage()
+        : info.key === "operasional" ? currentPage === "barang.html" && isOperationalPage()
             : info.key === "master" ? isMasterBarangPage()
               : info.page === location.pathname.split("/").pop();
       ["bg-sky-600", "text-white", "shadow-md", "shadow-sky-600/30"].forEach((className) => info.link.classList.toggle(className, active));
       info.link.classList.toggle("hover:bg-slate-800", !active);
       info.link.classList.toggle("hover:text-white", !active);
+      if (active) info.link.setAttribute("aria-current", "page");
+      else info.link.removeAttribute("aria-current");
     }
     groupedItems.get(info.section)?.push({ item, order: info.order });
   });
@@ -789,6 +794,8 @@ function updateRoleNavigation() {
     link.classList.toggle("shadow-sky-600/30", active);
     link.classList.toggle("hover:bg-slate-800", !active);
     link.classList.toggle("hover:text-white", !active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   });
   if (nav && !nav.querySelector("#nav-surat")) {
     const link = document.createElement("a");
@@ -4947,6 +4954,23 @@ function renderBarangTable() {
   const pagination = document.getElementById("barangPagination");
 
   const currentItems = getCurrentBarangItems();
+  const operationalSummary = document.getElementById("operationalSummary");
+  const operationalStockNotice = document.getElementById("operationalStockNotice");
+  operationalStockNotice?.classList.toggle("hidden", !isOperationalPage());
+  if (operationalSummary) {
+    operationalSummary.classList.toggle("hidden", !isOperationalPage());
+    if (isOperationalPage()) {
+      const total = currentItems.length;
+      const pending = currentItems.filter((item) => item.statusAdmin !== "ACC").length;
+      const pendingAccountant = currentItems.filter((item) => item.statusAdmin === "ACC" && item.statusSuperAdmin !== "ACC").length;
+      const totalValue = currentItems.reduce((sum, item) => sum + Number(item.harga || 0) * Number(item.kebutuhan || 0), 0);
+      operationalSummary.innerHTML = `
+        <article class="rounded-2xl border border-sky-100 bg-sky-50/80 p-4"><p class="text-[10px] font-bold uppercase tracking-wide text-sky-700">Jenis barang</p><p class="mt-1 text-2xl font-bold text-slate-900">${total.toLocaleString("id-ID")}</p><p class="mt-1 text-[11px] text-slate-500">Barang operasional terdaftar</p></article>
+        <article class="rounded-2xl border border-amber-100 bg-amber-50/80 p-4"><p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Menunggu admin</p><p class="mt-1 text-2xl font-bold text-slate-900">${pending.toLocaleString("id-ID")}</p><p class="mt-1 text-[11px] text-slate-500">Perlu persetujuan awal</p></article>
+        <article class="rounded-2xl border border-violet-100 bg-violet-50/80 p-4"><p class="text-[10px] font-bold uppercase tracking-wide text-violet-700">Menunggu akuntan</p><p class="mt-1 text-2xl font-bold text-slate-900">${pendingAccountant.toLocaleString("id-ID")}</p><p class="mt-1 text-[11px] text-slate-500">Sudah disetujui admin</p></article>
+        <article class="rounded-2xl border border-emerald-100 bg-emerald-50/80 p-4"><p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Nilai kebutuhan</p><p class="mt-1 text-xl font-bold text-slate-900">${formatRupiah(totalValue)}</p><p class="mt-1 text-[11px] text-slate-500">Harga satuan dikali kebutuhan</p></article>`;
+    }
+  }
   const currentItemsLoaded = isOperationalPage()
     ? window.appState.barangOperasionalLoaded
     : window.appState.barangLoaded;
@@ -4954,7 +4978,13 @@ function renderBarangTable() {
   const readOnly = window.appState.access?.role === USER_ROLES.NUTRITIONIST;
   const accountant = window.appState.access?.role === USER_ROLES.ACCOUNTANT;
   const addButton = document.querySelector('button[onclick="openModalBarang()"]');
-  if (addButton) addButton.classList.toggle("hidden", readOnly);
+  if (addButton) {
+    addButton.classList.toggle("hidden", readOnly);
+    if (isOperationalPage()) {
+      const label = addButton.querySelector("span");
+      if (label) label.textContent = "Tambah Barang Operasional";
+    }
+  }
   if (!currentItemsLoaded) {
     tbody.innerHTML = `<tr><td colspan="8" class="px-5 py-10 text-center"><span class="inline-flex items-center gap-2 rounded-xl bg-sky-50 px-4 py-3 text-xs font-semibold text-sky-700"><i class="fa-solid fa-spinner fa-spin"></i>Memuat data barang dari Firebase...</span></td></tr>`;
     if (pagination) pagination.innerHTML = "";
@@ -4992,7 +5022,9 @@ function renderBarangTable() {
   });
 
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-slate-400">Tidak ada data barang ditemukan</td></tr>`;
+    const isOperational = isOperationalPage();
+    const hasFilters = Boolean(searchTerm || filterTipe !== "ALL" || dateFrom || dateTo);
+    tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-10 sm:px-6"><div class="mx-auto flex max-w-xl flex-col items-center text-center"><span class="flex h-14 w-14 items-center justify-center rounded-2xl ${isOperational ? "bg-sky-50 text-sky-700" : "bg-slate-100 text-slate-500"}"><i class="fa-solid ${hasFilters ? "fa-magnifying-glass" : isOperational ? "fa-toolbox" : "fa-box-open"} text-xl"></i></span><h3 class="mt-4 text-sm font-bold text-slate-800">${hasFilters ? "Barang tidak ditemukan" : isOperational ? "Belum ada barang operasional" : "Belum ada data barang"}</h3><p class="mt-1 max-w-md text-xs leading-5 text-slate-500">${hasFilters ? "Coba ubah kata pencarian atau rentang tanggal." : isOperational ? "Tambahkan barang operasional dari Master Barang agar daftar kebutuhan, persetujuan, dan penerimaannya tercatat di sini." : "Tambahkan data barang untuk mulai mengelola kebutuhan dan persetujuannya."}</p>${!hasFilters && isOperational ? `<div class="mt-4 flex flex-wrap justify-center gap-2"><button type="button" onclick="openModalBarang()" class="inline-flex min-h-10 items-center gap-2 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white hover:bg-sky-700"><i class="fa-solid fa-plus"></i>Tambah barang operasional</button><a href="./master-barang.html" class="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"><i class="fa-solid fa-list-check"></i>Buka Master Barang</a></div>` : ""}</div></td></tr>`;
     if (pagination) pagination.innerHTML = "";
     return;
   }
@@ -5154,43 +5186,42 @@ async function loadLatestArrivalPhotos(items) {
           photoData?.foto ||
           photoData?.image ||
           "";
-        if (!dataUrl) return;
+        const resolvedDataUrl = dataUrl || (photoData?.driveFileId
+          ? await downloadDriveImageDataUrl(photoData.driveFileId)
+          : "");
+        if (!resolvedDataUrl) return;
         window.appState.arrivalPhotoCache ||= {};
-        window.appState.arrivalPhotoCache[photoId] = dataUrl;
+        window.appState.arrivalPhotoCache[photoId] = resolvedDataUrl;
         const parentItem = items.find(
           (item) => getLatestArrival(item)?.photoId === photoId,
         );
         if (parentItem) {
           const legacyImage = parentItem.img;
-          const shouldReplaceLegacy = legacyImage && legacyImage !== dataUrl;
+          const shouldReplaceLegacy = legacyImage && legacyImage !== resolvedDataUrl;
           const updatedParent = {
             ...parentItem,
-            ...(shouldReplaceLegacy ? { img: dataUrl } : {}),
-            ...(!parentItem.fotoPenerimaan ? { fotoPenerimaan: dataUrl } : {}),
+            ...(shouldReplaceLegacy ? { img: resolvedDataUrl } : {}),
+            ...(!parentItem.fotoPenerimaan ? { fotoPenerimaan: resolvedDataUrl } : {}),
             arrivalHistory: parentItem.arrivalHistory.map((arrival) =>
               arrival.photoId === photoId
-                ? { ...arrival, photoDataUrl: dataUrl }
+                ? { ...arrival, photoDataUrl: resolvedDataUrl }
                 : arrival,
             ),
           };
           window.appState.barang = window.appState.barang.map((item) =>
             String(item.id) === String(parentItem.id) ? updatedParent : item,
           );
-          setDoc(
-            doc(db, "mbg_items", String(parentItem.id)),
-            updatedParent,
-          ).catch((error) =>
-            console.warn(
-              "Could not sync the latest Firebase photo to its item:",
-              error,
-            ),
+          window.appState.barangOperasional = window.appState.barangOperasional.map((item) =>
+            String(item.id) === String(parentItem.id) ? updatedParent : item,
           );
+          // Keep the fetched image in memory only. Drive holds the original file;
+          // copying a base64 image back into Firestore can exceed the document limit.
         }
         document
           .querySelectorAll(`[data-arrival-photo-id="${CSS.escape(photoId)}"]`)
           .forEach((placeholder) => {
             const image = document.createElement("img");
-            image.src = dataUrl;
+            image.src = resolvedDataUrl;
             image.alt = "Foto bukti penerimaan";
             image.loading = "lazy";
             image.className =
@@ -5238,14 +5269,74 @@ window.setAdminArrivalType = function (type) {
     button.classList.toggle("text-slate-500", !active);
     button.classList.toggle("hover:text-slate-700", !active);
   });
+  updateAdminArrivalTypeBadges();
   adminArrivalFilterKey = "";
   adminArrivalVisibleCount = ADMIN_ARRIVAL_PAGE_SIZE;
   renderAdminArrivalPage();
 };
 
+function updateAdminArrivalTypeBadges() {
+  const dateFilter = document.getElementById("adminArrivalFilterDate");
+  const selectedDate = dateFilter?.value || getLocalDateString();
+  const endDate =
+    document.getElementById("adminArrivalFilterDateTo")?.value || selectedDate;
+  const configs = [
+    {
+      id: "adminArrivalTypeRawCount",
+      items: window.appState.barang,
+      loaded: window.appState.barangLoaded,
+    },
+    {
+      id: "adminArrivalTypeOperationalCount",
+      items: window.appState.barangOperasional,
+      loaded: window.appState.barangOperasionalLoaded,
+    },
+  ];
+  configs.forEach(({ id, items, loaded }) => {
+    const badge = document.getElementById(id);
+    if (!badge) return;
+    badge.textContent = loaded
+      ? (items || []).filter(
+          (item) =>
+            (item.statusAdmin || "Pending") === "Pending" &&
+            String(item.tanggal || "") >= selectedDate &&
+            String(item.tanggal || "") <= endDate,
+        ).length.toLocaleString("id-ID")
+      : "…";
+  });
+
+  const navCount = document.getElementById("adminArrivalNavCount");
+  if (!navCount) return;
+  if (!window.appState.barangLoaded || !window.appState.barangOperasionalLoaded) {
+    navCount.textContent = "…";
+    navCount.setAttribute("aria-label", "Memuat jumlah barang Pending");
+    return;
+  }
+  if (window.appState.barangOperasionalError) {
+    navCount.textContent = "!";
+    navCount.setAttribute(
+      "aria-label",
+      "Jumlah barang Pending tidak lengkap karena barang operasional gagal dimuat",
+    );
+    return;
+  }
+  const totalPending = [
+    ...(window.appState.barang || []),
+    ...(window.appState.barangOperasional || []),
+  ].filter((item) => (item.statusAdmin || "Pending") === "Pending").length;
+  navCount.textContent = totalPending.toLocaleString("id-ID");
+  navCount.setAttribute(
+    "aria-label",
+    `${totalPending.toLocaleString("id-ID")} barang Pending`,
+  );
+}
+
 function renderAdminArrivalPage() {
   const list = document.getElementById("adminArrivalList");
   if (!list) return;
+  const dateFilter = document.getElementById("adminArrivalFilterDate");
+  if (dateFilter && !dateFilter.value) dateFilter.value = getLocalDateString();
+  updateAdminArrivalTypeBadges();
   const canRecord = canEditOperationalData();
   const count = document.getElementById("adminArrivalCount");
   const type = getAdminArrivalType();
@@ -5265,8 +5356,6 @@ function renderAdminArrivalPage() {
     return;
   }
 
-  const dateFilter = document.getElementById("adminArrivalFilterDate");
-  if (dateFilter && !dateFilter.value) dateFilter.value = getLocalDateString();
   const selectedDate = dateFilter?.value || getLocalDateString();
   const endDate =
     document.getElementById("adminArrivalFilterDateTo")?.value || selectedDate;
@@ -5631,6 +5720,68 @@ async function findOrCreateAdminBeritaAcaraDateFolder(dateFolderName, accessToke
   if (createResponse.status === 401) clearDriveToken();
   if (!createResponse.ok) throw new Error(createdFolder.error?.message || `Folder ${dateFolderName} gagal dibuat di Google Drive.`);
   return createdFolder;
+}
+
+async function findOrCreateDriveChildFolder(parentId, folderName, accessToken) {
+  const escapedName = String(folderName).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `'${parentId}' in parents and name = '${escapedName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+    pageSize: "10",
+    fields: "files(id,name,mimeType,capabilities(canAddChildren))",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true",
+  });
+  const searchResponse = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const searchResult = await searchResponse.json().catch(() => ({}));
+  if (searchResponse.status === 401) clearDriveToken();
+  if (!searchResponse.ok) throw new Error(searchResult.error?.message || `Folder ${folderName} gagal diperiksa di Google Drive.`);
+  const found = (searchResult.files || []).find((entry) => entry.mimeType === "application/vnd.google-apps.folder");
+  if (found) {
+    if (found.capabilities?.canAddChildren === false) throw new Error(`Tidak ada izin untuk menambahkan file ke folder ${folderName}.`);
+    return found;
+  }
+  const createResponse = await fetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name,mimeType,capabilities(canAddChildren)", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({ name: folderName, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
+  });
+  const created = await createResponse.json().catch(() => ({}));
+  if (createResponse.status === 401) clearDriveToken();
+  if (!createResponse.ok || !created.id) throw new Error(created.error?.message || `Folder ${folderName} gagal dibuat di Google Drive.`);
+  return created;
+}
+
+function safeDriveItemFileName(value) {
+  const safe = String(value || "Barang")
+    .normalize("NFKC")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+  return `${safe || "Barang"}.jpg`;
+}
+
+async function uploadArrivalPhotoToDrive(file, item, itemType, date, accessToken, onProgress = () => {}) {
+  const category = itemType === "operasional" ? "Operasional" : "Bahan Baku";
+  const categoryFolder = await findOrCreateDriveChildFolder(ARRIVAL_PHOTOS_DRIVE_FOLDER_ID, category, accessToken);
+  const dateFolder = await findOrCreateDriveChildFolder(categoryFolder.id, formatAdminBeritaAcaraFolderName(date), accessToken);
+  const fileName = safeDriveItemFileName(item.nama || item.name);
+  const uploaded = await uploadAdminBeritaAcaraPhoto(
+    file,
+    dateFolder.id,
+    fileName,
+    accessToken,
+    `Foto penerimaan ${category}: ${item.nama || item.name || "Barang"} (${date})`,
+    onProgress,
+  );
+  return {
+    driveFileId: String(uploaded.id),
+    driveUrl: uploaded.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(uploaded.id)}/view`,
+    driveFolderId: dateFolder.id,
+    driveFileName: fileName,
+  };
 }
 
 async function findAdminBeritaAcaraFile(folderId, fileName, accessToken) {
@@ -6389,6 +6540,8 @@ window.openAdminArrival = function (itemId) {
   document.getElementById("adminArrivalItemType").value = itemType;
   document.getElementById("adminArrivalItemName").textContent =
     item.nama || item.name || "Barang";
+  document.getElementById("adminArrivalNeedQuantity").textContent =
+    `Jumlah kebutuhan: ${Number(item.kebutuhan || 0).toLocaleString("id-ID")} ${item.satuan || "unit"}`;
   document.getElementById("adminArrivalUnit").textContent =
     item.satuan || "unit";
   const now = new Date();
@@ -6419,11 +6572,14 @@ window.viewAdminArrivalPhoto = async function (photoId) {
     const data = photoSnapshot.exists() ? photoSnapshot.data() : null;
     const dataUrl =
       data?.dataUrl || data?.base64 || data?.foto || data?.image || "";
-    if (!dataUrl) throw new Error("Foto bukti tidak ditemukan.");
+    const resolvedDataUrl = dataUrl || (data?.driveFileId
+      ? await downloadDriveImageDataUrl(data.driveFileId)
+      : "");
+    if (!resolvedDataUrl) throw new Error("Foto bukti tidak ditemukan.");
     const view = document.getElementById("adminArrivalPhotoViewModal");
     const image = document.getElementById("adminArrivalPhotoViewImage");
     if (!view || !image) return;
-    image.src = dataUrl;
+    image.src = resolvedDataUrl;
     view.classList.remove("hidden");
     view.classList.add("flex");
   } catch (error) {
@@ -6493,26 +6649,66 @@ window.submitAdminArrival = async function (event) {
   let parentItemSaved = false;
   try {
     const compressedPhoto = await compressArrivalPhoto(file);
+    submitButton.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Menyiapkan folder Drive...</span>';
+    const accessToken = await getSppDriveAccessToken();
+    const drivePhoto = await uploadArrivalPhotoToDrive(
+      file,
+      item,
+      itemType,
+      date,
+      accessToken,
+      (progress) => {
+        submitButton.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Mengunggah foto ke Drive ${progress}%</span>`;
+      },
+    );
     submitButton.innerHTML =
       '<i class="fa-solid fa-spinner fa-spin"></i><span>Menyimpan ke Firestore...</span>';
     const receivedAt = new Date(`${date}T${time}`);
     const recordedAt = new Date().toISOString();
-    const inventoryId = getInventoryDocumentId(
-      item.nama || item.name || "Barang",
-      item.satuan || "unit",
-    );
-    const inventoryRef = doc(db, "inventory_items", inventoryId);
-    const inventorySnapshot = await getDoc(inventoryRef);
-    const cachedInventoryItem =
-      window.appState.inventoryItems.find(
-        (entry) => String(entry.id) === inventoryId,
-      ) || {};
-    const inventoryItem = inventorySnapshot.exists()
-      ? { id: inventorySnapshot.id, ...inventorySnapshot.data() }
-      : cachedInventoryItem;
-    const stockBefore = Number(inventoryItem.datang || 0);
-    const stockAfter = stockBefore + quantity;
     const note = document.getElementById("adminArrivalNote").value.trim();
+    let inventoryId = null;
+    let inventoryRef = null;
+    let inventoryItem = null;
+    let updatedInventoryItem = null;
+    if (itemType !== "operasional") {
+      inventoryId = getInventoryDocumentId(
+        item.nama || item.name || "Barang",
+        item.satuan || "unit",
+      );
+      inventoryRef = doc(db, "inventory_items", inventoryId);
+      const inventorySnapshot = await getDoc(inventoryRef);
+      const cachedInventoryItem =
+        window.appState.inventoryItems.find(
+          (entry) => String(entry.id) === inventoryId,
+        ) || {};
+      inventoryItem = inventorySnapshot.exists()
+        ? { id: inventorySnapshot.id, ...inventorySnapshot.data() }
+        : cachedInventoryItem;
+      const stockBefore = Number(inventoryItem.datang || 0);
+      updatedInventoryItem = {
+        nama: inventoryItem.nama || item.nama || item.name || "Barang",
+        tipe: inventoryItem.tipe || item.tipe || "Umum",
+        satuan: inventoryItem.satuan || item.satuan || "unit",
+        datang: stockBefore + quantity,
+        sourcePlanningItemIds: [
+          ...new Set([...(inventoryItem.sourcePlanningItemIds || []), String(item.id)]),
+        ],
+        stockHistory: [
+          ...(Array.isArray(inventoryItem.stockHistory)
+            ? inventoryItem.stockHistory
+            : []),
+          {
+            type: "masuk",
+            quantity,
+            date,
+            note: note || "Penerimaan dicatat melalui PWA Admin",
+            stockBefore,
+            stockAfter: stockBefore + quantity,
+            createdAt: recordedAt,
+          },
+        ],
+      };
+    }
     photoRef = doc(collection(db, "barang_arrival_photos"));
     const arrival = {
       id: photoRef.id,
@@ -6527,6 +6723,7 @@ window.submitAdminArrival = async function (event) {
       photoSizeBytes: compressedPhoto.sizeBytes,
       photoWidth: compressedPhoto.width,
       photoHeight: compressedPhoto.height,
+      ...drivePhoto,
     };
     const updatedItem = {
       ...item,
@@ -6534,42 +6731,6 @@ window.submitAdminArrival = async function (event) {
       arrivalHistory: [
         ...(Array.isArray(item.arrivalHistory) ? item.arrivalHistory : []),
         arrival,
-      ],
-    };
-    const updatedInventoryItem = {
-      nama: inventoryItem.nama || item.nama || item.name || "Barang",
-      tipe: inventoryItem.tipe || item.tipe || "Umum",
-      satuan: inventoryItem.satuan || item.satuan || "unit",
-      datang: stockAfter,
-      sourcePlanningItemIds: [
-        ...new Set([
-          ...(inventoryItem.sourcePlanningItemIds || []),
-          ...(itemType === "operasional" ? [] : [String(item.id)]),
-        ]),
-      ],
-      ...(itemType === "operasional"
-        ? {
-            sourceOperationalItemIds: [
-              ...new Set([
-                ...(inventoryItem.sourceOperationalItemIds || []),
-                String(item.id),
-              ]),
-            ],
-          }
-        : {}),
-      stockHistory: [
-        ...(Array.isArray(inventoryItem.stockHistory)
-          ? inventoryItem.stockHistory
-          : []),
-        {
-          type: "masuk",
-          quantity,
-          date,
-          note: note || "Penerimaan dicatat melalui PWA Admin",
-          stockBefore,
-          stockAfter,
-          createdAt: recordedAt,
-        },
       ],
     };
     const batch = writeBatch(db);
@@ -6583,36 +6744,40 @@ window.submitAdminArrival = async function (event) {
       createdAt: recordedAt,
       mimeType: "image/jpeg",
       sizeBytes: compressedPhoto.sizeBytes,
-      dataUrl: compressedPhoto.dataUrl,
+      ...drivePhoto,
     });
     batch.set(doc(db, itemCollection, String(item.id)), updatedItem);
-    batch.set(inventoryRef, updatedInventoryItem);
+    if (itemType !== "operasional") batch.set(inventoryRef, updatedInventoryItem);
     await batch.commit();
-    await writeDashboardAudit(itemCollection, String(item.id), "ubah", item, updatedItem);
-    await writeDashboardAudit("inventory_items", inventoryId, inventoryItem ? "ubah" : "tambah", inventoryItem || {}, updatedInventoryItem);
     parentItemSaved = true;
+    await writeDashboardAudit(itemCollection, String(item.id), "ubah", item, updatedItem);
+    if (itemType !== "operasional") {
+      await writeDashboardAudit("inventory_items", inventoryId, inventoryItem ? "ubah" : "tambah", inventoryItem || {}, updatedInventoryItem);
+    }
     const updatedItems = currentItems.map((entry) =>
       String(entry.id) === String(item.id) ? updatedItem : entry,
     );
     if (itemType === "operasional")
       window.appState.barangOperasional = updatedItems;
     else window.appState.barang = updatedItems;
-    const inventoryIndex = window.appState.inventoryItems.findIndex(
-      (entry) => String(entry.id) === inventoryId,
-    );
-    const nextInventoryItem = { id: inventoryId, ...updatedInventoryItem };
-    if (inventoryIndex < 0)
-      window.appState.inventoryItems.unshift(nextInventoryItem);
-    else window.appState.inventoryItems[inventoryIndex] = nextInventoryItem;
+    if (itemType !== "operasional") {
+      const inventoryIndex = window.appState.inventoryItems.findIndex(
+        (entry) => String(entry.id) === inventoryId,
+      );
+      const nextInventoryItem = { id: inventoryId, ...updatedInventoryItem };
+      if (inventoryIndex < 0)
+        window.appState.inventoryItems.unshift(nextInventoryItem);
+      else window.appState.inventoryItems[inventoryIndex] = nextInventoryItem;
+    }
     renderAdminArrivalPage();
-    renderStockTable();
+    if (itemType !== "operasional") renderStockTable();
     renderBarangTable();
     renderAdminPwaDashboard();
     renderAdminPwaStock();
     updateDashboardMetrics();
     closeAdminArrivalModal();
     showToast(
-      "Foto terkompresi dan penerimaan berhasil disimpan ke Firestore",
+      `Foto tersimpan di Drive/${itemType === "operasional" ? "Operasional" : "Bahan Baku"}/${formatAdminBeritaAcaraFolderName(date)} dengan nama ${drivePhoto.driveFileName}`,
       "success",
     );
   } catch (error) {
@@ -8319,6 +8484,8 @@ window.loadSppDatabaseProductPhotos = async function () {
             photoData?.foto ||
             photoData?.image ||
             "";
+          if (!dataUrl && photoData?.driveFileId)
+            dataUrl = await downloadDriveImageDataUrl(photoData.driveFileId);
           if (dataUrl) {
             window.appState.arrivalPhotoCache ||= {};
             window.appState.arrivalPhotoCache[arrival.photoId] = dataUrl;
@@ -8633,6 +8800,25 @@ async function uploadSppPhotoToDrive(photo, accessToken, options = {}) {
     size: Number(driveFile.size) || blob.size,
     driveFolderId: options.folderId || SPP_DRIVE_FOLDER_ID,
   };
+}
+
+async function downloadDriveImageDataUrl(fileId) {
+  const id = String(fileId || "").trim();
+  if (!id) return "";
+  const accessToken = await getSppDriveAccessToken();
+  const response = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (response.status === 401) clearDriveToken();
+  if (!response.ok) throw new Error("Foto barang tidak dapat dimuat dari Google Drive.");
+  const blob = await response.blob();
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Foto barang gagal dibaca."));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function buildMenuPortionPhotoName(menuName, date, portion) {
@@ -17047,6 +17233,7 @@ window.approveBarang = async function (id, statusField) {
     statusField === "statusSuperAdmin";
   if (
     isAccountantApproval &&
+    !isOperationalPage() &&
     window.appState.kitchenSettings?.approvedItemStockMode === "automatic"
   ) {
     try {
