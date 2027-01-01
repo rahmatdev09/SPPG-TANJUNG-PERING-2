@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
@@ -313,53 +313,10 @@
                 Penandatangan surat
               </h4>
               <p class="mt-1 text-[11px] text-slate-500">
-                Nama ini otomatis dicantumkan pada surat permintaan pembayaran.
+                Nama dan tanda tangan dikelola dari menu Pengguna. Pilih role PIC SPPG, Akuntan, atau Kepala SPPG untuk mengatur tanda tangannya.
               </p>
             </div>
-            <div>
-              <label
-                for="sppPicName"
-                class="block text-xs font-semibold text-slate-700 mb-1"
-                >Nama PIC SPPG</label
-              >
-              <input
-                id="sppPicName"
-                type="text"
-                maxlength="140"
-                placeholder="Nama PIC SPPG"
-                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-              />
-              <div class="mt-3 flex items-center gap-3"><img id="sppPicSignaturePreview" alt="Pratinjau tanda tangan PIC SPPG" class="hidden h-14 w-36 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppPicSignatureFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Foto tanda tangan PIC SPPG</label><input id="sppPicSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppPicSignatureStatus" class="mt-1 text-[10px] text-slate-500">PNG, JPG, atau WebP; akan dikompres sebelum disimpan.</p></div><button id="removeSppPicSignatureBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
-            </div>
-            <div>
-              <label
-                for="sppAccountantName"
-                class="block text-xs font-semibold text-slate-700 mb-1"
-                >Nama akuntan</label
-              >
-              <input
-                id="sppAccountantName"
-                type="text"
-                maxlength="140"
-                placeholder="Nama akuntan"
-                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-              />
-              <div class="mt-3 flex items-center gap-3"><img id="sppAccountantSignaturePreview" alt="Pratinjau tanda tangan akuntan" class="hidden h-14 w-36 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppAccountantSignatureFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Foto tanda tangan akuntan</label><input id="sppAccountantSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppAccountantSignatureStatus" class="mt-1 text-[10px] text-slate-500">PNG, JPG, atau WebP; akan dikompres sebelum disimpan.</p></div><button id="removeSppAccountantSignatureBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
-            </div>
             <div class="sm:col-span-2">
-              <label
-                for="sppHeadName"
-                class="block text-xs font-semibold text-slate-700 mb-1"
-                >Nama kepala SPPG</label
-              >
-              <input
-                id="sppHeadName"
-                type="text"
-                maxlength="140"
-                placeholder="Nama kepala SPPG"
-                class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm"
-              />
-              <div class="mt-3 flex items-center gap-3"><img id="sppHeadSignaturePreview" alt="Pratinjau tanda tangan kepala SPPG" class="hidden h-14 w-36 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppHeadSignatureFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Foto tanda tangan Kepala SPPG</label><input id="sppHeadSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppHeadSignatureStatus" class="mt-1 text-[10px] text-slate-500">PNG, JPG, atau WebP; akan dikompres sebelum disimpan.</p></div><button id="removeSppHeadSignatureBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
               <div class="mt-3 flex items-center gap-3 border-t border-slate-100 pt-3"><img id="sppHeadStampPreview" alt="Pratinjau cap Kepala SPPG" class="hidden h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain p-1" /><div class="flex-1"><label for="sppHeadStampFile" class="mb-1 block text-[10px] font-semibold text-slate-600">Gambar cap Kepala SPPG</label><input id="sppHeadStampFile" type="file" accept="image/png,image/jpeg,image/webp" class="block w-full text-[10px] text-slate-600" /><p id="sppHeadStampStatus" class="mt-1 text-[10px] text-slate-500">Gunakan PNG transparan agar tanda tangan tetap terlihat. Cap akan diperbesar dan menimpa sebagian tanda tangan di SPP.</p></div><button id="removeSppHeadStampBtn" type="button" class="hidden rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700">Hapus</button></div>
             </div>
             <div>
@@ -562,7 +519,7 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js?v=273"></script>
+    <script type="module" src="./app.js?v=290"></script>
     <script>
       let kitchenSettingsKey = window.getKitchenSettingsStorageKey?.() || "mbgKitchenSettings";
       const kitchenFields = [
@@ -572,9 +529,6 @@
         "kitchenLatitude",
         "kitchenLongitude",
         "foundationName",
-        "sppPicName",
-        "sppAccountantName",
-        "sppHeadName",
         "dailySecurityCount", "dailySecurityRate",
         "dailyAslapCount", "dailyAslapRate",
         "dailyChefCount", "dailyChefRate",
@@ -616,9 +570,6 @@
       let foundationLogoDataUrl = "";
       let rightLogoDataUrl = "";
       const signatureSettings = {
-        sppPicSignatureDataUrl: ["sppPicSignatureFile", "sppPicSignaturePreview", "sppPicSignatureStatus", "removeSppPicSignatureBtn", "Tanda tangan PIC"],
-        sppAccountantSignatureDataUrl: ["sppAccountantSignatureFile", "sppAccountantSignaturePreview", "sppAccountantSignatureStatus", "removeSppAccountantSignatureBtn", "Tanda tangan akuntan"],
-        sppHeadSignatureDataUrl: ["sppHeadSignatureFile", "sppHeadSignaturePreview", "sppHeadSignatureStatus", "removeSppHeadSignatureBtn", "Tanda tangan Kepala SPPG"],
         sppHeadStampDataUrl: ["sppHeadStampFile", "sppHeadStampPreview", "sppHeadStampStatus", "removeSppHeadStampBtn", "Cap Kepala SPPG"],
       };
       const signatureData = Object.fromEntries(Object.keys(signatureSettings).map((key) => [key, ""]));

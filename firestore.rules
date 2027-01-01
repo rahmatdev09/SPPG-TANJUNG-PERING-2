@@ -18,12 +18,13 @@ service cloud.firestore {
         || (signedIn()
           && exists(accountPath())
           && get(accountPath()).data.active == true
-          && get(accountPath()).data.role in ['super_admin', 'admin_logistik', 'ahli_gizi', 'akuntan', 'aslap', 'relawan']);
+          && get(accountPath()).data.role in ['super_admin', 'admin_logistik', 'ahli_gizi', 'akuntan', 'aslap', 'kepala_sppg', 'relawan']);
     }
 
     function isSuperAdmin() {
       return isDesignatedSuperAdmin()
-        || (hasActiveAccount() && get(accountPath()).data.role == 'super_admin');
+        || (hasActiveAccount()
+          && get(accountPath()).data.role in ['super_admin', 'aslap', 'kepala_sppg']);
     }
 
     function isLogisticsAdmin() {
@@ -118,7 +119,14 @@ service cloud.firestore {
           && request.resource.data.active == true);
       allow delete: if (isSuperAdmin() && email != request.auth.token.email)
         || (isOperationalAdmin() && resource.data.role == 'relawan');
-      allow update: if isSuperAdmin() && email != request.auth.token.email;
+      allow update: if isSuperAdmin()
+        && (email != request.auth.token.email
+          || (request.resource.data.email == resource.data.email
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.active == resource.data.active
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'displayName', 'gelar', 'signatureDataUrl', 'updatedAt'
+            ])));
     }
 
     match /mbg_items/{itemId} {

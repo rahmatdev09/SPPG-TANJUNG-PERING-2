@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
@@ -342,7 +342,7 @@
             attendanceMarker.bindPopup(`<strong>${String(kitchenName).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char])}</strong>`);
             if (!attendanceRadiusCircle) attendanceRadiusCircle = L.circle(point, { radius, color: "#0284c7", weight: 2, fillColor: "#38bdf8", fillOpacity: 0.18 }).addTo(attendanceMap);
             else attendanceRadiusCircle.setLatLng(point).setRadius(radius);
-            status.textContent = `${kitchenName} Â· ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+            status.textContent = `${kitchenName} Ã‚Â· ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
             radiusLabel.textContent = `Radius aktif: ${radius.toLocaleString("id-ID")} meter`;
             mapLink.href = `https://www.google.com/maps?q=${encodeURIComponent(`${latitude},${longitude}`)}`;
             mapLink.classList.remove("hidden");
@@ -900,7 +900,7 @@
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
 
-    <script type="module" src="./app.js?v=273"></script>
+    <script type="module" src="./app.js?v=290"></script>
   </body>
 </html>
 

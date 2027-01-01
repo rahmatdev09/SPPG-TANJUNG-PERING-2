@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
@@ -352,7 +352,7 @@
             <div><label id="outgoingToLabel" for="outgoingTo" class="mb-1 block font-semibold">Penerima</label><input id="outgoingTo" required maxlength="180" class="w-full rounded-xl border border-slate-200 px-3 py-3" /></div>
           </div>
           <div id="bastQuantityField" class="hidden space-y-3"><div><label for="bastOmprengQuantity" class="mb-1 block font-semibold">Jumlah ompreng yang diserahterimakan</label><div class="flex gap-2"><input id="bastOmprengQuantity" type="number" min="1" step="1" placeholder="Jumlah" class="w-2/3 rounded-xl border border-slate-200 px-3 py-3" /><input id="bastOmprengUnit" maxlength="40" value="buah" placeholder="Satuan" class="w-1/3 rounded-xl border border-slate-200 px-3 py-3" /></div></div><div><label for="bastOmprengCondition" class="mb-1 block font-semibold">Kondisi ompreng</label><input id="bastOmprengCondition" maxlength="300" value="Baik dan lengkap" class="w-full rounded-xl border border-slate-200 px-3 py-3" /></div></div>
-          <div><label for="outgoingDescription" class="mb-1 block font-semibold">Isi / keterangan</label><textarea id="outgoingDescription" required rows="5" maxlength="5000" placeholder="Tuliskan isi surat atau keterangan serah terima..." class="w-full rounded-xl border border-slate-200 px-3 py-3"></textarea></div>
+          <div><label for="outgoingDescription" class="mb-1 block font-semibold">Isi / keterangan</label><textarea id="outgoingDescription" required rows="5" maxlength="5000" placeholder="Tuliskan isi pokok surat..." class="w-full rounded-xl border border-slate-200 px-3 py-3"></textarea><p class="mt-1 text-[10px] text-slate-500">Salam pembuka dan kalimat penutup ditambahkan otomatis pada surat.</p></div>
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2"><div><label id="outgoingSignatoryOneLabel" for="outgoingSignatoryOne" class="mb-1 block font-semibold">Nama pihak pertama</label><input id="outgoingSignatoryOne" required maxlength="180" class="w-full rounded-xl border border-slate-200 px-3 py-3" /></div><div><label id="outgoingSignatoryTwoLabel" for="outgoingSignatoryTwo" class="mb-1 block font-semibold">Nama pihak kedua</label><input id="outgoingSignatoryTwo" required maxlength="180" class="w-full rounded-xl border border-slate-200 px-3 py-3" /></div></div>
           <div class="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" onclick="closeOutgoingLetterForm()" class="rounded-xl bg-slate-100 px-4 py-2.5 font-bold text-slate-700">Batal</button><button type="submit" class="rounded-xl bg-emerald-700 px-4 py-2.5 font-bold text-white"><i class="fa-solid fa-floppy-disk mr-1"></i>Simpan &amp; Pratinjau</button></div>
         </form>
@@ -433,7 +433,7 @@
               id="sppRecipient"
               required
               maxlength="180"
-              placeholder="Ketua Yayasan"
+              placeholder="PIC Yayasan"
               class="w-full rounded-xl border border-slate-200 px-3 py-3"
             />
           </div>
@@ -463,7 +463,7 @@
                   </h4>
                   <p class="mt-1 text-[10px] text-slate-500">
                     Atur tanggal pada baris baru atau tambahkan semua barang
-                    dari satu tanggal. Total dihitung dari kuantitas Ã— harga
+                    dari satu tanggal. Total dihitung dari kuantitas Ãƒâ€” harga
                     database.
                   </p>
                 </div>
@@ -518,27 +518,22 @@
               >
             </div>
           </div>
-          <p class="mb-4 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-[10px] text-sky-800">
-            Foto asli tidak dikompres dan disimpan di
-            <a href="https://drive.google.com/drive/folders/1FDdyffOW3IPyufzb2gu_jAgNb2yXlrJD" target="_blank" rel="noopener noreferrer" class="font-bold underline">folder Google Drive lampiran SPP</a>.
-            Pastikan akun Google yang tersambung memiliki izin Editor.
+          <p class="mb-4 flex items-start gap-2 rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-xs leading-5 text-sky-800">
+            <i class="fa-solid fa-cloud-arrow-up mt-0.5"></i><span>Foto asli disimpan ke <a href="https://drive.google.com/drive/folders/1FDdyffOW3IPyufzb2gu_jAgNb2yXlrJD" target="_blank" rel="noopener noreferrer" class="font-bold underline">Google Drive lampiran SPP</a>. Pastikan akun Google sudah memiliki akses Editor.</span>
           </p>
           <div class="grid gap-4 lg:grid-cols-2">
-            <section class="rounded-xl border border-slate-200 p-4">
-              <div class="flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <h4 class="font-bold text-slate-700">Foto barang</h4>
-                  <p class="mt-1 text-[10px] text-slate-500">
-                    Ambil foto dari database Kelola Barang berdasarkan tanggal,
-                    atau unggah foto. Satu lembar dihitung satu lampiran.
-                  </p>
-                </div>
-                <div class="flex items-end gap-2">
-                  <label class="text-[10px] font-semibold text-slate-600"
-                    >Jumlah foto per lembar<select
+            <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div class="border-b border-slate-100 bg-gradient-to-r from-sky-50 to-white p-4">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="flex items-start gap-3">
+                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700"><i class="fa-solid fa-box"></i></span>
+                    <div><h4 class="font-bold text-slate-800">Foto barang</h4><p class="mt-1 text-xs text-slate-500">Pilih foto penerimaan atau unggah dari perangkat.</p></div>
+                  </div>
+                  <div class="flex shrink-0 items-end gap-2">
+                  <label class="text-right text-[10px] font-semibold text-slate-500">Foto per halaman<select
                       id="sppProductPhotoLayout"
                       onchange="setSppProductPhotoLayout(this.value)"
-                      class="mt-1 block rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs"
+                      class="mt-1 block rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700"
                     >
                       <option value="1">1 foto</option>
                       <option value="2">2 foto</option>
@@ -546,122 +541,105 @@
                       <option value="4">4 foto</option>
                       <option value="5">5 foto</option>
                       <option value="6">6 foto</option>
-                    </select></label
-                  ><button
-                    type="button"
-                    onclick="addSppProductPhotoLayout()"
-                    class="rounded-lg bg-sky-700 px-3 py-2.5 text-[10px] font-bold text-white"
-                  >
-                    <i class="fa-solid fa-plus mr-1"></i>Tambah lembar
-                  </button>
+                    </select></label>
+                  <button type="button" onclick="addSppProductPhotoLayout()" class="rounded-xl bg-sky-700 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-sky-800"><i class="fa-solid fa-plus mr-1"></i>Tambah lembar</button>
+                  </div>
+                </div>
+                <div class="mt-4 flex flex-wrap items-end gap-2">
+                  <label for="sppProductPhotoDate" class="min-w-[150px] flex-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Tanggal penerimaan<input id="sppProductPhotoDate" type="date" onchange="loadSppDatabaseProductPhotos()" class="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-700" /></label>
+                  <button type="button" onclick="loadSppDatabaseProductPhotos()" class="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-600 hover:border-sky-300 hover:text-sky-700"><i class="fa-solid fa-rotate mr-1.5"></i>Muat ulang</button>
                 </div>
               </div>
-              <div class="mt-3 rounded-lg bg-slate-50 p-3">
-                <div class="flex flex-wrap items-end gap-2">
-                  <label
-                    for="sppProductPhotoDate"
-                    class="min-w-[160px] flex-1 text-[10px] font-semibold text-slate-600"
-                    >Tanggal barang<input
-                      id="sppProductPhotoDate"
-                      type="date"
-                      onchange="loadSppDatabaseProductPhotos()"
-                      class="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs" /></label
-                  ><button
-                    type="button"
-                    onclick="loadSppDatabaseProductPhotos()"
-                    class="rounded-lg bg-white px-3 py-2 text-[10px] font-semibold text-sky-700 ring-1 ring-slate-200"
-                  >
-                    <i class="fa-solid fa-rotate mr-1"></i>Muat ulang
-                  </button>
-                </div>
+              <div class="p-4">
                 <p
                   id="sppDatabaseProductPhotoStatus"
-                  class="mt-2 text-[10px] text-slate-500"
+                  class="mb-2 text-xs text-slate-500"
                 >
                   Pilih tanggal untuk mencari foto penerimaan barang.
                 </p>
                 <div
                   id="sppDatabaseProductPhotoList"
-                  class="mt-2 grid max-h-40 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2"
+                  class="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2"
                 ></div>
                 <button
                   type="button"
                   onclick="addSelectedSppDatabaseProductPhotos()"
-                  class="mt-2 w-full rounded-lg bg-sky-50 px-3 py-2.5 text-[10px] font-bold text-sky-700"
+                  class="mt-3 w-full rounded-xl bg-sky-700 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-sky-800"
                 >
-                  <i class="fa-solid fa-circle-plus mr-1"></i>Tambahkan foto
-                  terpilih ke layout
+                  <i class="fa-solid fa-plus mr-1.5"></i>Tambahkan foto terpilih
                 </button>
-              </div>
-              <details class="mt-3">
-                <summary
-                  class="cursor-pointer text-[10px] font-semibold text-slate-600"
-                >
-                  Atau unggah foto dari perangkat
-                </summary>
+                <label for="sppProductPhotoFiles" class="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs font-semibold text-slate-600 transition hover:border-sky-400 hover:bg-sky-50 hover:text-sky-700"><i class="fa-solid fa-upload"></i>Unggah foto dari perangkat</label>
                 <input
                   id="sppProductPhotoFiles"
                   type="file"
                   multiple
                   accept="image/jpeg,image/png,image/webp"
                   onchange="prepareSppAttachments(event, 'product')"
-                  class="mt-2 block w-full rounded-xl border border-slate-200 px-3 py-2.5 file:mr-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:text-[10px] file:font-semibold file:text-sky-700"
+                  class="hidden"
                 />
-              </details>
-              <div class="mt-2 flex items-center justify-between gap-2">
+              </div>
+              <div class="border-t border-slate-100 bg-slate-50/70 px-4 py-3">
+                <div class="mb-2 flex items-center justify-between gap-2">
                 <p
                   id="sppProductPhotoStatus"
-                  class="text-[10px] text-slate-500"
+                  class="text-xs font-medium text-slate-600"
                 >
                   Belum ada lembar foto barang.
                 </p>
                 <button
                   type="button"
                   onclick="clearSppAttachments('product')"
-                  class="text-[10px] font-semibold text-rose-600"
+                  class="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
                 >
                   Hapus semua lembar
                 </button>
-              </div>
+                </div>
               <div
                 id="sppProductPhotoPreviews"
-                class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3"
+                class="grid grid-cols-2 gap-2 sm:grid-cols-3"
               ></div>
-            </section>
-            <section class="rounded-xl border border-slate-200 p-4">
-              <div>
-                <h4 class="font-bold text-slate-700">Foto nota</h4>
-                <p class="mt-1 text-[10px] text-slate-500">
-                  Bisa pilih beberapa foto. Nota dicetak satu foto per halaman.
-                </p>
               </div>
-              <input
+            </section>
+            <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div class="border-b border-slate-100 bg-gradient-to-r from-amber-50 to-white p-4">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="flex items-start gap-3">
+                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700"><i class="fa-solid fa-receipt"></i></span>
+                    <div><h4 class="font-bold text-slate-800">Foto nota</h4><p class="mt-1 text-xs text-slate-500">Tambahkan beberapa nota; tiap foto masuk satu halaman.</p></div>
+                  </div>
+                  <span class="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold text-amber-800">Opsional</span>
+                </div>
+              </div>
+              <div class="p-4">
+                <label for="sppInvoicePhotoFiles" class="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center transition hover:border-amber-400 hover:bg-amber-50/60"><span class="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-white text-amber-600 shadow-sm"><i class="fa-solid fa-cloud-arrow-up"></i></span><span class="text-xs font-bold text-slate-700">Pilih foto nota</span><span class="mt-1 text-[10px] text-slate-500">JPG, PNG, atau WebP Â· maksimal 8 foto</span></label>
+                <input
                 id="sppInvoicePhotoFiles"
                 type="file"
                 multiple
                 accept="image/jpeg,image/png,image/webp"
                 onchange="prepareSppAttachments(event, 'invoice')"
-                class="mt-3 block w-full rounded-xl border border-slate-200 px-3 py-2.5 file:mr-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-3 file:py-2.5 file:text-[10px] file:font-semibold file:text-sky-700"
+                class="hidden"
               />
-              <div class="mt-2 flex items-center justify-between gap-2">
+                <div class="mt-3 flex items-center justify-between gap-2">
                 <p
                   id="sppInvoicePhotoStatus"
-                  class="text-[10px] text-slate-500"
+                  class="text-xs font-medium text-slate-600"
                 >
                   Belum ada foto nota.
                 </p>
                 <button
                   type="button"
                   onclick="clearSppAttachments('invoice')"
-                  class="text-[10px] font-semibold text-rose-600"
+                  class="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
                 >
                   Hapus semua
                 </button>
-              </div>
+                </div>
               <div
                 id="sppInvoicePhotoPreviews"
-                class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3"
+                class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3"
               ></div>
+              </div>
             </section>
           </div>
           <p class="rounded-xl bg-sky-50 px-3 py-2.5 text-[10px] text-sky-800">
@@ -760,7 +738,7 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js?v=273"></script>
+    <script type="module" src="./app.js?v=290"></script>
     <script>
       window.addEventListener("DOMContentLoaded", () => {
         document.getElementById("previewActivePmBastBtn")?.addEventListener("click", () => {

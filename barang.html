@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
@@ -513,46 +513,12 @@
               class="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm"
             />
           </div>
-          <div>
-            <div class="mb-1.5 flex items-center justify-between gap-3">
-              <label
-                for="rabPMSearch"
-                class="text-xs font-semibold text-slate-600"
-                >Pilih penerima manfaat (PM)</label
-              ><button
-                type="button"
-                onclick="toggleAllRabPMs()"
-                class="text-[11px] font-semibold text-violet-700"
-              >
-                Pilih semua
-              </button>
-            </div>
-            <input
-              id="rabPMSearch"
-              type="search"
-              oninput="renderRabPMChoices()"
-              placeholder="Cari nama PM..."
-              class="mb-2 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs"
-            />
-            <div
-              id="rabPMChoices"
-              class="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2"
-            >
-              <p class="p-3 text-xs text-slate-400">Memuat daftar PM...</p>
-            </div>
-            <p
-              id="rabPMSelectionCount"
-              class="mt-1 text-[10px] text-slate-500"
-            ></p>
-          </div>
           <p
             class="rounded-xl bg-sky-50 p-3 text-[11px] leading-relaxed text-sky-800"
           >
-            Laporan memuat barang pada rentang yang dipilih, daftar PM aktif,
-            total porsi, serta estimasi pagu berdasarkan Rp10.000/porsi besar
-            dan Rp8.000/porsi kecil. Data PM saat ini tidak memiliki riwayat
-            efektif per tanggal; daftar PM menggunakan kondisi aktif saat
-            laporan dibuat.
+            Daftar PM, jumlah porsi, dan pagu diambil otomatis dari rekap PM
+            harian yang tersimpan pada rentang laporan. Pastikan rekap PM untuk
+            tanggal yang diinginkan sudah dibuat.
           </p>
           <div class="flex gap-3 border-t border-slate-100 pt-4">
             <button
@@ -913,7 +879,7 @@
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
 
-    <script type="module" src="./app.js?v=273"></script>
+    <script type="module" src="./app.js?v=290"></script>
   </body>
 </html>
 

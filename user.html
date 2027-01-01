@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="id" class="h-full bg-slate-50">
   <head>
     <meta charset="UTF-8" />
@@ -242,13 +242,13 @@
     <div
       id="modalAppUser"
       onclick="if (event.target === this) closeAppUserModal();"
-      class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"
+      class="fixed inset-0 z-50 hidden items-start justify-center overflow-y-auto bg-slate-900/60 p-3 backdrop-blur-sm sm:items-center sm:p-4"
     >
       <div
-        class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl border border-slate-200"
+        class="my-auto flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]"
       >
         <div
-          class="flex items-center justify-between border-b border-slate-100 pb-4 mb-5"
+          class="mb-0 flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6"
         >
           <div>
             <h3 id="appUserModalTitle" class="text-base font-bold">
@@ -269,12 +269,18 @@
         <form
           id="formAppUser"
           onsubmit="saveAppUser(event)"
-          class="space-y-4 text-sm"
+          class="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 text-sm sm:px-6"
+          style="-webkit-overflow-scrolling: touch"
         >
           <input id="appUserOriginalEmail" type="hidden" />
           <div>
             <label for="appUserDisplayName" class="block text-xs font-semibold text-slate-700 mb-1.5">Nama lengkap</label>
             <input id="appUserDisplayName" type="text" required maxlength="120" autocomplete="name" placeholder="Nama orang" class="w-full px-3.5 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-sky-500" />
+          </div>
+          <div id="appUserDegreeFields" class="hidden">
+            <label for="appUserDegree" class="block text-xs font-semibold text-slate-700 mb-1.5">Gelar</label>
+            <input id="appUserDegree" type="text" maxlength="60" placeholder="Contoh: S.H., S.Farm. (boleh dikosongkan)" class="w-full px-3.5 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-sky-500" />
+            <p class="mt-1 text-[11px] text-slate-500">Gelar ditambahkan setelah nama pada data penandatangan surat.</p>
           </div>
           <div>
             <label
@@ -300,23 +306,50 @@
             ><select
               id="appUserRole"
               required
-              onchange="updateAppUserDriverFields()"
+              onchange="updateAppUserRoleFields()"
               class="w-full px-3.5 py-3 border border-slate-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-sky-500"
             >
               <option value="admin_logistik">Admin</option>
               <option value="ahli_gizi">Ahli Gizi</option>
               <option value="akuntan">Akuntan</option>
+              <option value="pic_sppg">PIC SPPG</option>
+              <option value="kepala_sppg">Kepala SPPG</option>
               <option value="aslap">Aslap</option>
               <option value="driver">Driver</option>
               <option value="pic_sekolah">PIC Sekolah</option>
               <option value="super_admin">Super Admin</option>
             </select>
           </div>
+          <div id="appUserSelfEditNotice" class="hidden rounded-xl border border-sky-100 bg-sky-50 px-3.5 py-3 text-xs leading-5 text-sky-800">
+            Anda sedang mengubah profil sendiri. Role dan status akun dikunci agar akses tetap aman.
+          </div>
           <div id="appUserDriverFields" class="hidden grid grid-cols-1 gap-3 rounded-xl border border-sky-100 bg-sky-50/60 p-3 sm:grid-cols-2">
             <div><label for="appUserDriverName" class="mb-1.5 block text-xs font-semibold text-slate-700">Nama Driver</label><input id="appUserDriverName" type="text" maxlength="120" placeholder="Nama lengkap driver" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" /></div>
             <div><label for="appUserDriverPhone" class="mb-1.5 block text-xs font-semibold text-slate-700">Nomor Telepon</label><input id="appUserDriverPhone" type="tel" maxlength="30" placeholder="Nomor telepon driver" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" /></div>
             <div class="sm:col-span-2"><label for="appUserDriverPlate" class="mb-1.5 block text-xs font-semibold text-slate-700">Plat Nomor Kendaraan</label><input id="appUserDriverPlate" type="text" required maxlength="24" placeholder="Contoh: B 1234 ABC" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm uppercase" /></div>
           </div>
+          <section id="appUserSignatureFields" class="hidden rounded-2xl border border-violet-200 bg-violet-50/60 p-4">
+            <div class="mb-3">
+              <h4 class="text-sm font-bold text-slate-800">Tanda tangan surat</h4>
+              <p class="mt-1 text-xs text-slate-500">Unggah gambar tanda tangan. Nama penandatangan menggunakan nama lengkap akun ini.</p>
+            </div>
+            <input id="appUserSignatureFile" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+            <div id="appUserSignatureUpload" role="button" tabindex="0" aria-label="Pilih gambar tanda tangan" onclick="document.getElementById('appUserSignatureFile').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('appUserSignatureFile').click()}" ondragover="event.preventDefault(); this.classList.add('border-violet-400','bg-violet-100/70')" ondragleave="this.classList.remove('border-violet-400','bg-violet-100/70')" ondrop="event.preventDefault(); this.classList.remove('border-violet-400','bg-violet-100/70'); handleAppUserSignatureDrop(event)" class="group flex w-full cursor-pointer flex-col items-stretch gap-3 rounded-xl border border-dashed border-violet-200 bg-white p-3 text-left transition hover:border-violet-400 hover:bg-violet-50/50 sm:flex-row sm:items-center sm:gap-4">
+              <span class="flex h-24 w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 sm:h-20 sm:w-32">
+                <img id="appUserSignaturePreview" alt="Pratinjau tanda tangan" class="hidden max-h-full max-w-full object-contain" />
+                <span id="appUserSignatureEmpty" class="flex flex-col items-center gap-1 text-violet-500"><i class="fa-solid fa-arrow-up-from-bracket"></i><span class="text-[10px] text-slate-400">Pratinjau tanda tangan</span></span>
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-xs font-semibold text-slate-700">Pilih gambar tanda tangan</span>
+                <span class="mt-1 block text-[11px] leading-4 text-slate-500">Klik di sini atau seret gambar ke area ini. PNG, JPG, WebP Â· maks. 2 MB.</span>
+                <span id="appUserSignatureStatus" class="mt-2 block text-[10px] text-slate-500">Belum ada tanda tangan.</span>
+              </span>
+              <span class="hidden shrink-0 items-center gap-1.5 self-end sm:self-auto" id="appUserSignatureActions">
+                <span role="button" tabindex="0" onclick="event.stopPropagation(); document.getElementById('appUserSignatureFile').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();document.getElementById('appUserSignatureFile').click()}" class="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Ganti</span>
+                <span id="removeAppUserSignatureBtn" role="button" tabindex="0" onclick="event.stopPropagation(); removeAppUserSignature()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();removeAppUserSignature()}" class="rounded-lg bg-rose-50 px-2.5 py-2 text-[10px] font-semibold text-rose-700 hover:bg-rose-100">Hapus</span>
+              </span>
+            </div>
+          </section>
           <label
             class="flex items-center gap-3 rounded-xl border border-slate-200 p-3"
             ><input
@@ -330,7 +363,7 @@
               ></span
             ></label
           >
-          <div class="flex justify-end gap-2 pt-2">
+          <div class="sticky bottom-0 -mx-5 mt-2 flex shrink-0 justify-end gap-2 border-t border-slate-100 bg-white px-5 py-3 sm:-mx-6 sm:px-6">
             <button
               type="button"
               onclick="closeAppUserModal()"
@@ -352,7 +385,7 @@
       id="toastContainer"
       class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"
     ></div>
-    <script type="module" src="./app.js?v=273"></script>
+    <script type="module" src="./app.js?v=290"></script>
   </body>
 </html>
 
