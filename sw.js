@@ -1,4 +1,4 @@
-const CACHE_NAME = "mbg-pwa-v291-arrival-drive-folders";
+const CACHE_NAME = "mbg-pwa-v292-pm-filter-global";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -26,6 +26,7 @@ const APP_SHELL = [
   "./styles.css",
   "./app.js",
   "./app.js?v=291",
+  "./app.js?v=292",
   "./assets/js/referensi-menu.js?v=4",
   "./manifest.webmanifest",
   "./assets/icon-192.svg",

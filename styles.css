@@ -1252,10 +1252,14 @@ body.admin-pwa-shell {
   transform: translateY(-1.1rem) scale(1.08);
 }
 
-.admin-pwa-nav[aria-current="page"] span {
+.admin-pwa-nav[aria-current="page"] > span:last-child {
   position: relative;
   z-index: 1;
   margin-top: 0.2rem;
+}
+
+.admin-pwa-nav[aria-current="page"] #adminArrivalNavCount {
+  top: -1.9rem;
 }
 
 .admin-pwa-nav i {

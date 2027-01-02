@@ -11055,6 +11055,88 @@ function renderMenuPMSummary() {
     ? Number(record.totalPenerima || 0) + Number(sampleCount || 0)
     : null;
   const bufferCount = hasRecord ? Math.ceil(totalPenerimaDenganSampel * 0.025) : null;
+  const b3Details = hasRecord
+    ? (Array.isArray(record.pmDetails) ? record.pmDetails : []).filter(
+        (item) => item.jenis === "B3",
+      )
+    : [];
+  const pmDetails = hasRecord && Array.isArray(record.pmDetails)
+    ? record.pmDetails
+    : [];
+  const pmDetailsAvailable =
+    hasRecord && (pmDetails.length > 0 || Number(record.pmCount || 0) === 0);
+  const schoolDetailsAvailable =
+    pmDetailsAvailable &&
+    pmDetails
+      .filter((item) => item.jenis !== "B3")
+      .every(
+        (item) =>
+          item.anakSekolahPorsiBesar != null && item.guruTendik != null,
+      );
+  const b3DetailsAvailable =
+    pmDetailsAvailable &&
+    b3Details.every(
+      (item) =>
+        item.balita != null && item.bumil != null && item.busui != null,
+    );
+  const sumB3Detail = (key, fallbackKey = key) =>
+    b3Details.reduce(
+      (total, item) =>
+        total + Number(item[key] ?? item[fallbackKey] ?? 0),
+      0,
+    );
+  const sumDetails = (key) =>
+    pmDetails.reduce((total, item) => total + Number(item[key] || 0), 0);
+  const anakSekolahPorsiKecil = pmDetailsAvailable
+    ? pmDetails.reduce(
+        (total, item) =>
+          total +
+        Number(
+          item.anakSekolahPorsiKecil ??
+            (["SD", "TK"].includes(item.jenis) ? item.porsiKecil || 0 : 0),
+        ),
+        0,
+      )
+    : null;
+  const b3Breakdown = {
+    total: hasRecord
+      ? b3Details.reduce((total, item) => total + Number(item.totalPenerima || 0), 0)
+      : null,
+    balita: hasRecord ? sumB3Detail("balita", "porsiKecil") : null,
+    bumil:
+      hasRecord && b3Details.every((item) => item.bumil != null)
+        ? sumB3Detail("bumil")
+        : null,
+    busui:
+      hasRecord && b3Details.every((item) => item.busui != null)
+        ? sumB3Detail("busui")
+        : null,
+    sample: hasRecord
+      ? b3Details.reduce((total, item) => total + Number(item.jumlahSampel || 0), 0)
+      : null,
+  };
+  const portionBreakdowns = {
+    besar: {
+      total: hasRecord ? Number(record.porsiBesar || 0) : null,
+      anakSekolah: schoolDetailsAvailable
+        ? sumDetails("anakSekolahPorsiBesar")
+        : null,
+      guru: schoolDetailsAvailable ? sumDetails("guruTendik") : null,
+      bumil: b3DetailsAvailable ? sumB3Detail("bumil") : null,
+      busui: b3DetailsAvailable ? sumB3Detail("busui") : null,
+      sample: sampleCount,
+      balita: 0,
+    },
+    kecil: {
+      total: hasRecord ? Number(record.porsiKecil || 0) : null,
+      anakSekolah: anakSekolahPorsiKecil,
+      guru: 0,
+      bumil: 0,
+      busui: 0,
+      sample: 0,
+      balita: b3DetailsAvailable ? sumB3Detail("balita", "porsiKecil") : null,
+    },
+  };
   const cards = [
     {
       label: "Total Penerima Manfaat",
@@ -11065,17 +11147,19 @@ function renderMenuPMSummary() {
     },
     {
       label: "Total Porsi Besar",
+      id: "porsiBesar",
       value: hasRecord ? Number(record.porsiBesar || 0) : null,
       icon: "fa-bowl-food",
       color: "emerald",
-      note: "Sudah termasuk sampel",
+      note: "Klik untuk rincian penerima",
     },
     {
       label: "Total Porsi Kecil",
+      id: "porsiKecil",
       value: hasRecord ? Number(record.porsiKecil || 0) : null,
       icon: "fa-utensils",
       color: "indigo",
-      note: "Balita, TK, dan SD kelas 1-3",
+      note: "Klik untuk rincian penerima",
     },
     {
       label: "Sampel",
@@ -11098,6 +11182,14 @@ function renderMenuPMSummary() {
       color: "orange",
       note: "Penerima manfaat termasuk sampel, ditambah buffer",
     },
+    {
+      id: "b3",
+      label: "Total B3",
+      value: b3Breakdown.total,
+      icon: "fa-people-group",
+      color: "emerald",
+      note: "Klik untuk rincian Balita, Bumil, Busui, dan sampel",
+    },
   ];
   const colorClasses = {
     sky: "border-sky-100 text-sky-700 bg-sky-50",
@@ -11117,7 +11209,21 @@ function renderMenuPMSummary() {
 
   container.innerHTML = `${cards
     .map(
-      (card) => `
+      (card) => ["b3", "porsiBesar", "porsiKecil"].includes(card.id) ? `
+        <button
+          type="button"
+          data-menu-summary-card="${card.id}"
+          aria-haspopup="dialog"
+          aria-label="Lihat rincian ${escapeHtml(card.label)}"
+          class="group w-full rounded-xl border ${colorClasses[card.color]} p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2"
+        >
+          <span class="flex items-center justify-between gap-3">
+            <span class="text-[11px] font-bold uppercase tracking-wide text-slate-500">${card.label}</span>
+            <span class="flex h-9 w-9 items-center justify-center rounded-lg ${colorClasses[card.color]}"><i class="fa-solid ${card.icon}"></i></span>
+          </span>
+          <span class="mt-3 block text-2xl font-extrabold text-slate-800">${card.value === null ? "-" : card.value.toLocaleString("id-ID")}</span>
+          <span class="mt-1 block text-[10px] text-slate-500">${card.note}</span>
+        </button>` : `
         <article class="rounded-xl border ${colorClasses[card.color]} p-4">
           <div class="flex items-center justify-between gap-3">
             <p class="text-[11px] font-bold uppercase tracking-wide text-slate-500">${card.label}</p>
@@ -11129,9 +11235,136 @@ function renderMenuPMSummary() {
     )
     .join("")}
     <p class="text-[11px] ${hasRecord ? "text-slate-400" : "text-amber-700"} sm:col-span-2 xl:col-span-4" role="status">${status}</p>`;
+  container
+    .querySelector('[data-menu-summary-card="b3"]')
+    ?.addEventListener("click", (event) => {
+      const message =
+        b3Breakdown.total === null
+          ? `Belum ada rekap PM untuk ${selectedDateLabel}.`
+          : b3Breakdown.bumil === null || b3Breakdown.busui === null
+            ? "Rincian Bumil dan Busui belum tersimpan pada rekap tanggal ini."
+            : "";
+      openMenuPMBreakdownModal(
+        "Rincian Penerima B3",
+        date,
+        "Total penerima B3",
+        b3Breakdown.total,
+        [
+          { label: "Balita", value: b3Breakdown.balita, tone: "text-sky-700" },
+          { label: "Bumil", value: b3Breakdown.bumil, tone: "text-rose-700" },
+          { label: "Busui", value: b3Breakdown.busui, tone: "text-violet-700" },
+          { label: "Sampel", value: b3Breakdown.sample, tone: "text-amber-700" },
+        ],
+        message,
+        event.currentTarget,
+      );
+    });
+  ["besar", "kecil"].forEach((portion) => {
+    container
+      .querySelector(`[data-menu-summary-card="porsi${portion === "besar" ? "Besar" : "Kecil"}"]`)
+      ?.addEventListener("click", (event) => {
+        const breakdown = portionBreakdowns[portion];
+        const rows = [
+          {
+            label: "Anak sekolah",
+            value: breakdown.anakSekolah,
+            tone: "text-sky-700",
+          },
+          { label: "Guru/Tendik", value: breakdown.guru, tone: "text-indigo-700" },
+          { label: "Bumil", value: breakdown.bumil, tone: "text-rose-700" },
+          { label: "Busui", value: breakdown.busui, tone: "text-violet-700" },
+          { label: "Sampel", value: breakdown.sample, tone: "text-amber-700" },
+          { label: "Balita", value: breakdown.balita, tone: "text-emerald-700" },
+        ];
+        const unavailableDetails = rows.some((row) => row.value === null);
+        const message =
+          breakdown.total === null
+            ? `Belum ada rekap PM untuk ${selectedDateLabel}.`
+            : unavailableDetails
+              ? "Sebagian rincian belum tersimpan pada rekap tanggal ini."
+              : portion === "besar"
+                ? "Jumlah porsi besar sudah termasuk sampel."
+                : "Jumlah porsi kecil tidak termasuk sampel.";
+        openMenuPMBreakdownModal(
+          `Rincian Porsi ${portion === "besar" ? "Besar" : "Kecil"}`,
+          date,
+          "Total porsi",
+          breakdown.total,
+          rows,
+          message,
+          event.currentTarget,
+        );
+      });
+  });
 }
 
 window.renderMenuPMSummary = renderMenuPMSummary;
+
+function openMenuPMBreakdownModal(
+  title,
+  date,
+  totalLabel,
+  total,
+  rows,
+  message,
+  trigger,
+) {
+  const dateLabel = new Date(`${date}T00:00:00`).toLocaleDateString("id-ID", {
+    dateStyle: "long",
+  });
+  const count = (value) =>
+    value === null ? "—" : Number(value).toLocaleString("id-ID");
+  const modal = document.createElement("div");
+  modal.className =
+    "fixed inset-0 z-[130] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm";
+  modal.innerHTML = `
+    <section class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="menuPMBreakdownTitle">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <h2 id="menuPMBreakdownTitle" class="text-lg font-bold text-slate-900">${escapeHtml(title)}</h2>
+          <p class="mt-1 text-xs text-slate-500">${escapeHtml(dateLabel)}</p>
+        </div>
+        <button type="button" data-close-menu-breakdown class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100" aria-label="Tutup rincian"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="mt-5 rounded-xl border border-emerald-100 bg-emerald-50 p-4">
+        <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">${escapeHtml(totalLabel)}</p>
+        <p class="mt-1 text-2xl font-extrabold text-slate-900">${count(total)}</p>
+      </div>
+      <div class="mt-3 grid grid-cols-2 gap-3">
+        ${rows
+          .map(
+            ({ label, value, tone }) => `
+              <div class="rounded-xl border border-slate-100 bg-white p-4">
+                <p class="text-[11px] font-semibold text-slate-500">${label}</p>
+                <p class="mt-1 text-xl font-extrabold ${tone}">${count(value)}</p>
+              </div>`,
+          )
+          .join("")}
+      </div>
+      ${message ? `<p class="mt-4 text-xs text-amber-700" role="status">${escapeHtml(message)}</p>` : ""}
+      <div class="mt-5 flex justify-end">
+        <button type="button" data-close-menu-breakdown class="min-h-10 rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-200">Tutup</button>
+      </div>
+    </section>`;
+
+  const close = () => {
+    document.removeEventListener("keydown", handleKeydown);
+    modal.remove();
+    if (trigger instanceof HTMLElement) trigger.focus();
+  };
+  const handleKeydown = (event) => {
+    if (event.key === "Escape") close();
+  };
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) close();
+  });
+  modal.querySelectorAll("[data-close-menu-breakdown]").forEach((button) => {
+    button.addEventListener("click", close);
+  });
+  document.addEventListener("keydown", handleKeydown);
+  document.body.append(modal);
+  modal.querySelector("[data-close-menu-breakdown]")?.focus();
+}
 
 function renderMenuTable() {
   const tbody = document.getElementById("menuTableBody");
@@ -11457,6 +11690,16 @@ window.openMenuModal = function (menuId = "") {
       );
       if (input) input.value = smallAkg[field] ?? "";
     }
+    setManualAkgPercentageInputs(
+      "menuAkg",
+      "besar",
+      getMenuAkgForPortion(menu, "besar").persentase,
+    );
+    setManualAkgPercentageInputs(
+      "menuAkg",
+      "kecil",
+      smallAkg.persentase,
+    );
     document.getElementById("menuModalTitle").textContent = "Edit Menu";
   }
   window.updateMenuPMCounts();
@@ -11509,6 +11752,11 @@ window.saveMenu = async function (event) {
     "menuAkgKecilKarbohidrat",
     "menuAkgKecilSerat",
   ];
+  const largeAkgPercentages = readManualAkgPercentages("menuAkg", "besar");
+  const smallAkgPercentages = readManualAkgPercentages("menuAkg", "kecil");
+  if (!largeAkgPercentages || !smallAkgPercentages) {
+    return showToast("Persentase gizi harus berupa angka nol atau lebih.", "error");
+  }
   const menu = {
     tanggal: document.getElementById("menuTanggal").value,
     namaMenu: document.getElementById("menuNama").value.trim(),
@@ -11529,6 +11777,7 @@ window.saveMenu = async function (event) {
       lemak: Number(document.getElementById("menuLemak").value),
       karbohidrat: Number(document.getElementById("menuKarbohidrat").value),
       serat: Number(document.getElementById("menuSerat").value),
+      persentase: largeAkgPercentages,
     },
     akgPorsiKecil: {
       energi: Number(document.getElementById("menuAkgKecilEnergi").value),
@@ -11536,6 +11785,7 @@ window.saveMenu = async function (event) {
       lemak: Number(document.getElementById("menuAkgKecilLemak").value),
       karbohidrat: Number(document.getElementById("menuAkgKecilKarbohidrat").value),
       serat: Number(document.getElementById("menuAkgKecilSerat").value),
+      persentase: smallAkgPercentages,
     },
     fotoPorsiBesar: menuPhotoRemoved
       ? ""
@@ -12300,6 +12550,33 @@ function getMenuAkgForPortion(menu, portion) {
   return {};
 }
 
+function setManualAkgPercentageInputs(idPrefix, portion, percentages = {}) {
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  for (const field of ["energi", "protein", "lemak", "karbohidrat", "serat"]) {
+    const input = document.getElementById(
+      `${idPrefix}${suffix}Persentase${field[0].toUpperCase()}${field.slice(1)}`,
+    );
+    if (input) input.value = percentages[field] ?? "";
+  }
+}
+
+function readManualAkgPercentages(idPrefix, portion) {
+  const suffix = portion === "besar" ? "Besar" : "Kecil";
+  const percentages = {};
+  for (const field of ["energi", "protein", "lemak", "karbohidrat", "serat"]) {
+    const input = document.getElementById(
+      `${idPrefix}${suffix}Persentase${field[0].toUpperCase()}${field.slice(1)}`,
+    );
+    if (!input) return null;
+    const rawValue = input.value.trim();
+    if (!rawValue) continue;
+    const value = Number(rawValue);
+    if (!Number.isFinite(value) || value < 0) return null;
+    percentages[field] = value;
+  }
+  return percentages;
+}
+
 function setPurchaseOrderAkgInputs(menu, portion) {
   const suffix = portion === "besar" ? "Besar" : "Kecil";
   const akg = getMenuAkgForPortion(menu, portion);
@@ -12309,6 +12586,7 @@ function setPurchaseOrderAkgInputs(menu, portion) {
     );
     if (input) input.value = akg[field] ?? "";
   }
+  setManualAkgPercentageInputs("purchaseOrderAkg", portion, akg.persentase);
 }
 
 function readPurchaseOrderAkg(portion) {
@@ -12323,7 +12601,9 @@ function readPurchaseOrderAkg(portion) {
     if (!Number.isFinite(value) || value < 0) return null;
     akg[field] = value;
   }
-  return akg;
+  const percentages = readManualAkgPercentages("purchaseOrderAkg", portion);
+  if (!percentages) return null;
+  return { ...akg, persentase: percentages };
 }
 
 function getPurchaseOrderPagu() {
@@ -13513,7 +13793,7 @@ window.createPurchaseOrder = async function (event) {
   const akgPorsiKecil = readPurchaseOrderAkg("kecil");
   if (!akgPorsiBesar || !akgPorsiKecil) {
     return showToast(
-      "Lengkapi semua nilai AKG porsi besar dan porsi kecil dengan angka yang valid.",
+      "Lengkapi nilai AKG dan pastikan persentase gizi berupa angka nol atau lebih.",
       "error",
     );
   }
@@ -15074,6 +15354,8 @@ function renderPMCards() {
   }${inactivePMs.length ? `<div class="md:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-100 p-4"><h3 class="text-xs font-bold text-slate-700">PM Nonaktif (${inactivePMs.length})</h3><div class="mt-2 space-y-2">${inactivePMs.map((pm) => `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-xs"><div><strong>${escapeHtml(pm.nama || "PM")}</strong><p class="mt-1 text-[10px] text-slate-500">Catatan: ${escapeHtml(pm.catatanNonaktif || "Tidak ada catatan")}${pm.dinonaktifkanPada ? `  -  ${new Date(pm.dinonaktifkanPada).toLocaleDateString("id-ID", { dateStyle: "medium" })}` : ""}</p></div><button onclick="togglePMStatus('${escapeHtml(pm.id)}')" class="rounded-lg bg-emerald-50 px-3 py-2 text-[10px] font-bold text-emerald-700"><i class="fa-solid fa-rotate-left mr-1"></i>Aktifkan kembali</button></div>`).join("")}</div></div>` : ""}`;
 }
 
+window.renderPMCards = renderPMCards;
+
 function getPMTotal(pm) {
   if ((pm.status || "Aktif") !== "Aktif") return 0;
   if (pm.jenis === "SD") {
@@ -15356,6 +15638,18 @@ function buildDailyPMSnapshot(pms, date) {
         porsiBesar = getPorsiBesarPM(pm);
         porsiKecil = Number(pm.target || 0);
       }
+      const anakSekolahPorsiBesar =
+        pm.jenis === "SD"
+          ? Number(pm.kelas46 || 0)
+          : ["SMP", "SMA"].includes(pm.jenis)
+            ? Number(pm.target || 0)
+            : 0;
+      const anakSekolahPorsiKecil =
+        pm.jenis === "SD"
+          ? Number(pm.kelas13 || 0)
+          : pm.jenis === "TK"
+            ? Number(pm.target || 0)
+            : 0;
       const totalPenerima = getPMTotal(pm);
       const jumlahSampel = getPorsiSampelPM(pm);
       const totalPorsiInsentif = totalPenerima + jumlahSampel;
@@ -15372,6 +15666,17 @@ function buildDailyPMSnapshot(pms, date) {
         totalPorsiInsentif,
         porsiBesar,
         porsiKecil,
+        anakSekolahPorsiBesar,
+        anakSekolahPorsiKecil,
+        guruTendik:
+          pm.jenis === "B3" ? 0 : Number(pm.guruTendik || 0),
+        ...(pm.jenis === "B3"
+          ? {
+              balita: Number(pm.balita || 0),
+              bumil: Number(pm.bumil || 0),
+              busui: Number(pm.busui || 0),
+            }
+          : {}),
         pagu: porsiBesar * 10000 + porsiKecil * 8000,
         paguOperasional: totalPorsiInsentif * 3000,
         insentifMitra: totalPorsiInsentif * 2000,
